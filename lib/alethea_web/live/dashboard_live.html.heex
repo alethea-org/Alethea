@@ -446,134 +446,106 @@
       </section>
       <%!-- ── Embedded pages — their own LiveViews ── --%>
       <div :if={@tab in ~w(chat-clinico notas sesiones triggers)} id={"tab-#{@tab}"}>
-        <%!-- Trigger metrics, on top of the Triggers tab (Issue #442) --%>
-        <section :if={@tab == "triggers"} id="triggers-summary-card" class="pt-card">
-          <div class="pt-card__head">
-            <div style="display:flex; align-items:center; gap:8px;">
-              <span class="pt-h2">Disparadores (Triggers)</span>
-              <span
-                :if={@trigger_summary}
-                id="triggers-total-badge"
-                class="pt-pill"
-              >
-                Total: {@trigger_summary.total}
-              </span>
+        <%!-- Trigger overview, on top of the Triggers tab (Issue #442) --%>
+        <section :if={@tab == "triggers"} id="triggers-summary-card" class="ptx-panel">
+          <div class="ptx-panel__head">
+            <div>
+              <h2 class="ptx-title">Triggers</h2>
+              <p class="ptx-desc">
+                Mensajes que Alethea envía por vos: programados en un horario o
+                reactivos a lo que escribe tu paciente. Nada sale sin tu aprobación.
+              </p>
+            </div>
+            <span :if={@trigger_summary} id="triggers-total-badge" class="pt-pill">
+              {@trigger_summary.total} en total
+            </span>
+          </div>
+
+          <div id="triggers-status-metrics" class="ptx-stats">
+            <.metric_tile
+              id="trigger-metric-active"
+              label="Activos"
+              value={format_count(@trigger_summary && @trigger_summary.by_status.active)}
+            />
+            <.metric_tile
+              id="trigger-metric-inactive"
+              label="Inactivos"
+              value={format_count(@trigger_summary && @trigger_summary.by_status.inactive)}
+            />
+            <.metric_tile
+              id="trigger-metric-fired"
+              label="Finalizados"
+              value={format_count(@trigger_summary && @trigger_summary.by_status.fired)}
+            />
+            <div
+              :if={@trigger_summary && @trigger_summary.needs_approval > 0}
+              id="trigger-metric-needs-approval"
+              class="pta-metric pta-metric--warn"
+            >
+              <div class="pta-metric__label">Por aprobar</div>
+              <div class="pta-metric__value">{@trigger_summary.needs_approval}</div>
             </div>
           </div>
 
-          <div class="pt-card__body">
-            <div id="triggers-status-metrics" class="pta-metrics" style="margin-bottom:16px;">
-              <.metric_tile
-                id="trigger-metric-active"
-                label="Estado: Activos"
-                value={format_count(@trigger_summary && @trigger_summary.by_status.active)}
-              />
-              <.metric_tile
-                id="trigger-metric-inactive"
-                label="Estado: Inactivos"
-                value={format_count(@trigger_summary && @trigger_summary.by_status.inactive)}
-              />
-              <.metric_tile
-                id="trigger-metric-fired"
-                label="Estado: Finalizados"
-                value={format_count(@trigger_summary && @trigger_summary.by_status.fired)}
-              />
-              <div
-                :if={@trigger_summary && @trigger_summary.needs_approval > 0}
-                id="trigger-metric-needs-approval"
-                class="pta-metric"
-              >
-                <div class="pta-metric__label">Requieren aprobación</div>
-                <div class="pta-metric__value">{@trigger_summary.needs_approval}</div>
+          <p
+            :if={is_nil(@trigger_summary) || @trigger_summary.total == 0}
+            id="triggers-summary-empty"
+            class="ptx-desc"
+          >
+            Todavía no hay triggers para este paciente. Creá el primero abajo.
+          </p>
+
+          <div
+            :if={@trigger_summary && @trigger_summary.total > 0}
+            id="triggers-kind-breakdown"
+            class="ptx-breakdown"
+          >
+            <div id="trigger-kind-active" class="ptx-breakdown__row">
+              <div class="ptx-breakdown__name">
+                <strong>Programados</strong>
+                <span>por horario</span>
+              </div>
+              <div class="ptx-breakdown__counts">
+                <span id="trigger-kind-active-total" class="pt-pill pt-pill--active">
+                  {@trigger_summary.active_kind.total}
+                </span>
+                <span id="trigger-kind-active-status-active">
+                  <strong>{@trigger_summary.active_kind.active}</strong> activos
+                </span>
+                <span id="trigger-kind-active-status-inactive">
+                  <strong>{@trigger_summary.active_kind.inactive}</strong> inactivos
+                </span>
+                <span id="trigger-kind-active-status-fired">
+                  <strong>{@trigger_summary.active_kind.fired}</strong> finalizados
+                </span>
+                <span
+                  :if={@trigger_summary.active_kind.needs_approval > 0}
+                  id="trigger-kind-active-needs-approval"
+                  class="pt-pill pt-pill--warning"
+                >
+                  {@trigger_summary.active_kind.needs_approval} por aprobar
+                </span>
               </div>
             </div>
 
-            <div
-              :if={is_nil(@trigger_summary) || @trigger_summary.total == 0}
-              id="triggers-summary-empty"
-              class="empty-state"
-              style="margin-top:12px;"
-            >
-              <p class="empty-state__text" style="margin-bottom:0;">
-                Sin disparadores configurados aún. Podés crear disparadores desde la sección de gestión.
-              </p>
-            </div>
-
-            <div
-              :if={@trigger_summary && @trigger_summary.total > 0}
-              id="triggers-kind-breakdown"
-              style="display:flex; flex-direction:column; gap:12px;"
-            >
-              <div
-                id="trigger-kind-active"
-                class="pta-timeline__item"
-                style="padding:12px; border-radius:6px; background:var(--color-surface-subtle, rgba(0,0,0,0.02));"
-              >
-                <div style="display:flex; align-items:center; justify-content:space-between; margin-bottom:6px;">
-                  <div>
-                    <strong style="font-size:14px;">Tipo: Activos (programados)</strong>
-                    <span class="pt-muted" style="font-size:12px; margin-left:6px;">
-                      Disparadores basados en horario
-                    </span>
-                  </div>
-                  <span id="trigger-kind-active-total" class="pt-pill pt-pill--active">
-                    Total: {@trigger_summary.active_kind.total}
-                  </span>
-                </div>
-                <div
-                  style="display:flex; gap:16px; font-size:13px; flex-wrap:wrap;"
-                  class="pt-muted"
-                >
-                  <span id="trigger-kind-active-status-active">
-                    Activos: <strong>{@trigger_summary.active_kind.active}</strong>
-                  </span>
-                  <span id="trigger-kind-active-status-inactive">
-                    Inactivos: <strong>{@trigger_summary.active_kind.inactive}</strong>
-                  </span>
-                  <span id="trigger-kind-active-status-fired">
-                    Finalizados: <strong>{@trigger_summary.active_kind.fired}</strong>
-                  </span>
-                  <span
-                    :if={@trigger_summary.active_kind.needs_approval > 0}
-                    id="trigger-kind-active-needs-approval"
-                    class="pt-pill pt-pill--warning"
-                    style="font-size:11px;"
-                  >
-                    Requieren aprobación: {@trigger_summary.active_kind.needs_approval}
-                  </span>
-                </div>
+            <div id="trigger-kind-reactive" class="ptx-breakdown__row">
+              <div class="ptx-breakdown__name">
+                <strong>Reactivos</strong>
+                <span>por lo que escribe</span>
               </div>
-
-              <div
-                id="trigger-kind-reactive"
-                class="pta-timeline__item"
-                style="padding:12px; border-radius:6px; background:var(--color-surface-subtle, rgba(0,0,0,0.02)); opacity:0.8;"
-              >
-                <div style="display:flex; align-items:center; justify-content:space-between; margin-bottom:6px;">
-                  <div>
-                    <strong style="font-size:14px;">Tipo: Reactivos</strong>
-                    <span class="pt-muted" style="font-size:12px; margin-left:6px;">
-                      Disparadores basados en eventos
-                    </span>
-                  </div>
-                  <span id="trigger-kind-reactive-total" class="pt-pill">
-                    Total: {@trigger_summary.reactive_kind.total}
-                  </span>
-                </div>
-                <div
-                  style="display:flex; gap:16px; font-size:13px; flex-wrap:wrap;"
-                  class="pt-muted"
-                >
-                  <span id="trigger-kind-reactive-status-active">
-                    Activos: <strong>{@trigger_summary.reactive_kind.active}</strong>
-                  </span>
-                  <span id="trigger-kind-reactive-status-inactive">
-                    Inactivos: <strong>{@trigger_summary.reactive_kind.inactive}</strong>
-                  </span>
-                  <span id="trigger-kind-reactive-status-fired">
-                    Finalizados: <strong>{@trigger_summary.reactive_kind.fired}</strong>
-                  </span>
-                </div>
+              <div class="ptx-breakdown__counts">
+                <span id="trigger-kind-reactive-total" class="pt-pill">
+                  {@trigger_summary.reactive_kind.total}
+                </span>
+                <span id="trigger-kind-reactive-status-active">
+                  <strong>{@trigger_summary.reactive_kind.active}</strong> activos
+                </span>
+                <span id="trigger-kind-reactive-status-inactive">
+                  <strong>{@trigger_summary.reactive_kind.inactive}</strong> inactivos
+                </span>
+                <span id="trigger-kind-reactive-status-fired">
+                  <strong>{@trigger_summary.reactive_kind.fired}</strong> finalizados
+                </span>
               </div>
             </div>
           </div>
@@ -638,176 +610,195 @@
           </article>
         </div>
       </section>
-      <%!-- ── Configuración — per-patient settings ── --%>
-      <div :if={@tab == "configuracion"} id="tab-configuracion" class="pt-briefing">
-        <section class="pt-card">
-          <div class="pt-card__head"><span class="pt-h2">Sesión</span></div>
+      <%!-- ── Configuración — one card, one row per setting: what it is on
+           the left, its controls on the right. ── --%>
+      <section :if={@tab == "configuracion"} id="tab-configuracion" class="ptx-panel">
+        <div class="ptx-panel__head">
+          <div>
+            <h2 class="ptx-title">Configuración</h2>
+            <p class="ptx-desc">Datos y preferencias de este paciente.</p>
+          </div>
+        </div>
 
-          <div
-            class="pt-card__body"
-            style="display:grid; grid-template-columns:repeat(auto-fit,minmax(240px,1fr)); gap:24px;"
-          >
-            <.form for={%{}} id="schedule-form" phx-submit="save_session_schedule">
-              <h4 class="pta-field-title">Horario de Sesión</h4>
-
-              <div style="margin-bottom:8px;">
-                <label class="pta-label" for="schedule-day">Día</label>
-                <select id="schedule-day" name="day" class="text-input text-input--compact">
-                  <option
-                    :for={{value, label} <- day_options()}
-                    value={value}
-                    selected={@selected_patient.session_day_of_week == value}
-                  >
-                    {label}
-                  </option>
-                </select>
-              </div>
-
-              <div style="margin-bottom:12px;">
-                <label class="pta-label" for="schedule-time">Hora</label>
-                <input
-                  id="schedule-time"
-                  type="time"
-                  name="time"
-                  value={
-                    @selected_patient.session_time &&
-                      format_session_time(@selected_patient.session_time)
-                  }
-                  class="text-input text-input--compact"
-                />
-              </div>
-
-              <button
-                type="submit"
-                class="button-primary button-primary--sm button-primary--block"
-              >
-                Guardar cambios
-              </button>
-            </.form>
-
+        <div class="ptx-settings">
+          <div class="ptx-row">
+            <div class="ptx-row__meta">
+              <h3 class="ptx-row__title">Horario de sesión</h3>
+              <p class="ptx-desc">El resumen semanal se prepara dos horas antes.</p>
+            </div>
             <.form
-              :if={@patient_timezone_form}
+              for={%{}}
+              id="schedule-form"
+              phx-submit="save_session_schedule"
+              class="ptx-row__controls"
+            >
+              <div class="ptx-fields">
+                <label class="ptx-field">
+                  <span class="ptx-label">Día</span>
+                  <select id="schedule-day" name="day" class="ptx-input ptx-input--md">
+                    <option
+                      :for={{value, label} <- day_options()}
+                      value={value}
+                      selected={@selected_patient.session_day_of_week == value}
+                    >
+                      {label}
+                    </option>
+                  </select>
+                </label>
+                <label class="ptx-field">
+                  <span class="ptx-label">Hora</span>
+                  <input
+                    id="schedule-time"
+                    type="time"
+                    name="time"
+                    value={
+                      @selected_patient.session_time &&
+                        format_session_time(@selected_patient.session_time)
+                    }
+                    class="ptx-input ptx-input--sm"
+                  />
+                </label>
+              </div>
+              <button type="submit" class="ptx-button">Guardar horario</button>
+            </.form>
+          </div>
+
+          <div :if={@patient_timezone_form} class="ptx-row">
+            <div class="ptx-row__meta">
+              <h3 class="ptx-row__title">Zona horaria</h3>
+              <p class="ptx-desc">Se usa para el horario de sesión y los triggers.</p>
+            </div>
+            <.form
               for={@patient_timezone_form}
               id="patient-timezone-form"
               phx-submit="save_patient_timezone"
+              class="ptx-row__controls"
             >
-              <h4 class="pta-field-title">Zona Horaria</h4>
+              <div class="ptx-fields">
+                <div class="ptx-field ptx-field--grow">
+                  <.input
+                    type="text"
+                    id="patient-timezone-input"
+                    field={@patient_timezone_form[:timezone]}
+                    class="ptx-input ptx-input--lg"
+                    aria-label="Zona horaria del paciente"
+                    placeholder="America/Argentina/Buenos_Aires"
+                  />
+                </div>
+              </div>
+              <button type="submit" class="ptx-button">Guardar zona horaria</button>
+            </.form>
+          </div>
 
-              <div style="margin-bottom:12px;">
-                <label class="pta-label" for="patient-timezone-input">
-                  Zona horaria del paciente
-                </label>
-                <.input
-                  type="text"
-                  id="patient-timezone-input"
-                  field={@patient_timezone_form[:timezone]}
-                  class="text-input text-input--compact"
-                  aria-label="Zona horaria del paciente"
-                  placeholder="Ej: America/Argentina/Buenos_Aires o Etc/UTC"
+          <div class="ptx-row">
+            <div class="ptx-row__meta">
+              <h3 class="ptx-row__title">Alias</h3>
+              <p class="ptx-desc">
+                Lo único que Alethea muestra en claro. No uses el nombre legal.
+              </p>
+            </div>
+            <.form
+              for={@alias_form}
+              id="patient-alias-form"
+              phx-submit="save_patient_alias"
+              class="ptx-row__controls"
+            >
+              <div class="ptx-fields">
+                <div class="ptx-field ptx-field--grow">
+                  <.input
+                    type="text"
+                    id="patient-alias-input"
+                    field={@alias_form[:alias]}
+                    class="ptx-input ptx-input--lg"
+                    aria-label="Alias del paciente"
+                  />
+                </div>
+              </div>
+              <button type="submit" class="ptx-button">Guardar alias</button>
+            </.form>
+          </div>
+
+          <div class="ptx-row">
+            <div class="ptx-row__meta">
+              <h3 class="ptx-row__title">Telegram</h3>
+              <p class="ptx-desc">
+                El enlace y el código de 6 dígitos vencen a los 10 minutos.
+              </p>
+            </div>
+            <div class="ptx-row__controls ptx-row__controls--stack">
+              <div class="ptx-inline">
+                <.tg_status_pill
+                  patient={@selected_patient}
+                  telegram_statuses={@telegram_statuses}
+                />
+                <.tg_invite_button
+                  patient={@selected_patient}
+                  telegram_statuses={@telegram_statuses}
+                  invited_ids={@invited_ids}
                 />
               </div>
-
-              <button
-                type="submit"
-                class="button-primary button-primary--sm button-primary--block"
-              >
-                Guardar zona horaria
-              </button>
-            </.form>
+              <.invite_panel patient={@selected_patient} invite_panel={@invite_panel} />
+            </div>
           </div>
-        </section>
 
-        <section class="pt-card">
-          <div class="pt-card__head"><span class="pt-h2">Paciente</span></div>
-
-          <div class="pt-card__body">
-            <.form for={@alias_form} id="patient-alias-form" phx-submit="save_patient_alias">
-              <h4 class="pta-field-title">Alias</h4>
-              <.input
-                type="text"
-                id="patient-alias-input"
-                field={@alias_form[:alias]}
-                class="text-input text-input--compact"
-                aria-label="Alias del paciente"
-              />
-              <p class="pta-hint pta-hint--xs">
-                El alias es lo único que Alethea muestra en claro. No uses el nombre legal.
+          <div id="patient-vault" class="ptx-row">
+            <div class="ptx-row__meta">
+              <h3 class="ptx-row__title">Bóveda</h3>
+              <p class="ptx-desc">
+                La clave nunca se muestra: solo descifra cuando abrís los datos.
               </p>
-              <button type="submit" class="button-primary button-primary--sm">
-                Guardar alias
-              </button>
-            </.form>
+            </div>
+            <div class="ptx-row__controls ptx-row__controls--stack">
+              <%= if @vault_info do %>
+                <p class="ptx-value">
+                  <.icon name="hero-lock-closed" class="size-4" />
+                  AES-256-GCM · clave propia del paciente
+                </p>
+                <p id="patient-vault-version" class="ptx-desc">
+                  Versión de clave {@vault_info.version} · creada el {Calendar.strftime(
+                    @vault_info.inserted_at,
+                    "%d/%m/%Y"
+                  )} · activa
+                </p>
+              <% else %>
+                <p class="ptx-desc">Sin información de la bóveda.</p>
+              <% end %>
+            </div>
           </div>
-        </section>
 
-        <section class="pt-card">
-          <div class="pt-card__head"><span class="pt-h2">Telegram</span></div>
-
-          <div class="pt-card__body">
-            <.telegram_invite
-              patient={@selected_patient}
-              telegram_statuses={@telegram_statuses}
-              invited_ids={@invited_ids}
-              invite_panel={@invite_panel}
-            />
-          </div>
-        </section>
-
-        <section id="patient-vault" class="pt-card">
-          <div class="pt-card__head"><span class="pt-h2">Bóveda</span></div>
-
-          <div class="pt-card__body">
-            <%= if @vault_info do %>
-              <p style="margin:0 0 6px;">
-                <.icon name="hero-lock-closed" class="size-4" />
-                Cifrado AES-256-GCM con una clave propia de este paciente.
-              </p>
-              <p id="patient-vault-version" class="pta-hint" style="margin:0;">
-                Versión de clave {@vault_info.version} · creada el {Calendar.strftime(
-                  @vault_info.inserted_at,
-                  "%d/%m/%Y"
-                )} · activa
-              </p>
-            <% else %>
-              <p class="pta-hint" style="margin:0;">Sin información de la bóveda.</p>
-            <% end %>
-            <p class="pta-hint pta-hint--xs" style="margin:8px 0 0;">
-              La clave nunca se muestra: solo se usa para descifrar cuando abrís los datos.
-            </p>
-          </div>
-        </section>
-
-        <section class="pt-card">
-          <div class="pt-card__head"><span class="pt-h2">Archivo</span></div>
-
-          <div class="pt-card__body">
-            <%= if @selected_patient.status == "archived" do %>
-              <p class="pta-hint" style="margin-top:0;">Este paciente está archivado.</p>
-              <button
-                id="unarchive-patient-button"
-                type="button"
-                phx-click="unarchive_patient"
-                class="button-secondary button-secondary--sm"
-              >
-                Reactivar paciente
-              </button>
-            <% else %>
-              <p class="pta-hint" style="margin-top:0;">
+          <div class="ptx-row">
+            <div class="ptx-row__meta">
+              <h3 class="ptx-row__title">Archivo</h3>
+              <p class="ptx-desc">
                 Archivar lo saca de "En seguimiento". Sus datos no se borran.
               </p>
-              <button
-                id="archive-patient-button"
-                type="button"
-                phx-click="archive_patient"
-                data-confirm="¿Archivar a este paciente?"
-                class="button-secondary button-secondary--sm"
-              >
-                Archivar paciente
-              </button>
-            <% end %>
+            </div>
+            <div class="ptx-row__controls">
+              <%= if @selected_patient.status == "archived" do %>
+                <span class="pt-pill pt-pill--neutral">Archivado</span>
+                <button
+                  id="unarchive-patient-button"
+                  type="button"
+                  phx-click="unarchive_patient"
+                  class="ptx-button ptx-button--ghost"
+                >
+                  Reactivar paciente
+                </button>
+              <% else %>
+                <button
+                  id="archive-patient-button"
+                  type="button"
+                  phx-click="archive_patient"
+                  data-confirm="¿Archivar a este paciente?"
+                  class="ptx-button ptx-button--ghost"
+                >
+                  Archivar paciente
+                </button>
+              <% end %>
+            </div>
           </div>
-        </section>
-      </div>
+        </div>
+      </section>
     </div>
   <% end %>
 </div>

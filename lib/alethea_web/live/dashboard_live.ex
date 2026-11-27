@@ -874,31 +874,6 @@ defmodule AletheaWeb.DashboardLive do
     """
   end
 
-  # Status, button and panel together (Configuración).
-  attr :patient, :map, required: true
-  attr :telegram_statuses, :map, required: true
-  attr :invited_ids, :any, required: true
-  attr :invite_panel, :map, default: nil
-
-  defp telegram_invite(assigns) do
-    ~H"""
-    <div>
-      <div style="display:flex; align-items:center; gap:10px; flex-wrap:wrap; margin-bottom:10px;">
-        <.tg_status_pill patient={@patient} telegram_statuses={@telegram_statuses} />
-        <.tg_invite_button
-          patient={@patient}
-          telegram_statuses={@telegram_statuses}
-          invited_ids={@invited_ids}
-        />
-      </div>
-      <.invite_panel patient={@patient} invite_panel={@invite_panel} />
-      <p class="pta-hint pta-hint--xs" style="margin:0;">
-        Generá un enlace de Telegram para que el paciente se conecte a Alethea. El código de 6 dígitos vence a los 10 minutos.
-      </p>
-    </div>
-    """
-  end
-
   # --- Template helpers for the Telegram invite UI ---
 
   defp tg_status(statuses, patient_id), do: Map.get(statuses, patient_id, :not_connected)

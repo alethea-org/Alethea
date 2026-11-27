@@ -150,7 +150,7 @@ defmodule AletheaWeb.ClinicalNoteLive.Index do
   @impl true
   def render(assigns) do
     ~H"""
-    <div class="clinical-notes-container" style="max-width: 840px; margin: 0 auto; padding: 24px;">
+    <div class={["clinical-notes-container", @embedded && "is-embedded"]}>
       <div style="display: flex; align-items: center; justify-content: space-between; margin-bottom: 20px;">
         <div>
           <.link

@@ -324,7 +324,7 @@ defmodule AletheaWeb.SessionRecordingLive.Index do
       assign(assigns, :capture_enabled?, assigns.consent? and assigns.transcription_enabled?)
 
     ~H"""
-    <div class="session-recordings" style="max-width: 840px; margin: 0 auto; padding: 24px;">
+    <div class={["session-recordings", @embedded && "is-embedded"]}>
       <div style="margin-bottom: 20px;">
         <.link
           :if={!@embedded}

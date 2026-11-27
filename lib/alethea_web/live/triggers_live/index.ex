@@ -1138,15 +1138,13 @@ defmodule AletheaWeb.TriggersLive.Index do
   @impl true
   def render(assigns) do
     ~H"""
-    <div
-      id="triggers-page"
-      class="triggers-container"
-      style="max-width: 840px; margin: 0 auto; padding: 24px;"
-    >
-      <div style="display: flex; align-items: center; justify-content: space-between; margin-bottom: 20px;">
+    <div id="triggers-page" class={["triggers-container", @embedded && "is-embedded"]}>
+      <div
+        :if={!@embedded}
+        style="display: flex; align-items: center; justify-content: space-between; margin-bottom: 20px;"
+      >
         <div>
           <.link
-            :if={!@embedded}
             id="back-to-dashboard-link"
             navigate={~p"/dashboard/patients/#{@patient.id}"}
             class="button-secondary button-secondary--sm"
@@ -1155,7 +1153,7 @@ defmodule AletheaWeb.TriggersLive.Index do
             <.icon name="hero-chevron-left" class="size-4" />
             <span>Volver al dashboard</span>
           </.link>
-          <h1 :if={!@embedded} class="pt-h1">Triggers · {@patient.alias}</h1>
+          <h1 class="pt-h1">Triggers · {@patient.alias}</h1>
           <p class="pt-muted">Programación de mensajes proactivos aprobados.</p>
         </div>
       </div>

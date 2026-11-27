@@ -3777,3 +3777,192 @@ button.phx-submit-loading::after,
   z-index: 20;
 }
 .has-tooltip:hover::after, .has-tooltip:focus-within::after { opacity: 1; }
+
+/* =================================================================
+   Patient tabs — shared panel, settings rows, compact stats.
+   One scale for every tab: 15px section/row titles, 13px body,
+   12px help text and labels; 8 / 16 / 24px rhythm.
+================================================================= */
+
+/* Per-patient pages: standalone they keep their own column; inside a
+   tab they take the tab's full width so they line up with the panel. */
+.clinical-notes-container,
+.session-recordings,
+.triggers-container { max-width: 840px; margin: 0 auto; padding: var(--spacing-lg); }
+.clinical-notes-container.is-embedded,
+.session-recordings.is-embedded,
+.triggers-container.is-embedded {
+  max-width: none;
+  margin: var(--spacing-lg) 0 0;
+  padding: var(--spacing-lg);
+  background: var(--colors-canvas);
+  border: 1px solid var(--colors-hairline);
+  border-radius: var(--rounded-lg);
+}
+/* Inside a tab the page's own headings step down to the panel scale. */
+.is-embedded .pt-h1,
+.is-embedded .pt-h2 {
+  font-size: 18px;
+  font-weight: 600;
+  line-height: 1.3;
+  letter-spacing: -0.01em;
+}
+.is-embedded h3 { font-size: 15px; font-weight: 600; }
+
+.ptx-panel {
+  background: var(--colors-canvas);
+  border: 1px solid var(--colors-hairline);
+  border-radius: var(--rounded-lg);
+  padding: var(--spacing-lg);
+}
+.ptx-panel__head {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: var(--spacing-md);
+}
+.ptx-title {
+  margin: 0;
+  font-size: 18px;
+  font-weight: 600;
+  line-height: 1.3;
+  letter-spacing: -0.01em;
+  color: var(--colors-ink);
+}
+.ptx-desc {
+  margin: 4px 0 0;
+  max-width: 62ch;
+  font-size: 13px;
+  line-height: 1.5;
+  color: var(--colors-muted);
+}
+.ptx-value {
+  margin: 0;
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 13px;
+  color: var(--colors-ink);
+}
+
+/* Compact stats: white tiles separated by hairlines. */
+.ptx-stats {
+  margin-top: var(--spacing-md);
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(120px, 1fr));
+  gap: 1px;
+  background: var(--colors-hairline);
+  border: 1px solid var(--colors-hairline);
+  border-radius: var(--rounded-md);
+  overflow: hidden;
+}
+.ptx-stats .pta-metric {
+  background: var(--colors-canvas);
+  padding: var(--spacing-sm) var(--spacing-md);
+  text-align: left;
+}
+.ptx-stats .pta-metric__label {
+  font-size: 12px;
+  font-weight: 500;
+  text-transform: none;
+  letter-spacing: 0;
+  margin-bottom: 2px;
+}
+.ptx-stats .pta-metric__value { font-size: 22px; font-weight: 600; }
+.ptx-stats .pta-metric--warn .pta-metric__label { color: var(--colors-warning, #9a6b00); }
+
+.ptx-panel > #triggers-summary-empty { margin-top: var(--spacing-sm); }
+.ptx-breakdown { margin-top: var(--spacing-md); display: flex; flex-direction: column; }
+.ptx-breakdown__row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--spacing-md);
+  flex-wrap: wrap;
+  padding: var(--spacing-sm) 0;
+  border-top: 1px solid var(--colors-hairline);
+  font-size: 13px;
+}
+.ptx-breakdown__name { display: flex; align-items: baseline; gap: 8px; }
+.ptx-breakdown__name strong { font-weight: 600; color: var(--colors-ink); }
+.ptx-breakdown__name span { color: var(--colors-muted); font-size: 12px; }
+.ptx-breakdown__counts {
+  display: flex;
+  align-items: center;
+  gap: var(--spacing-md);
+  flex-wrap: wrap;
+  color: var(--colors-muted);
+}
+.ptx-breakdown__counts strong { color: var(--colors-ink); font-weight: 600; font-variant-numeric: tabular-nums; }
+
+/* Settings rows. */
+.ptx-settings { margin-top: var(--spacing-md); }
+.ptx-row {
+  display: grid;
+  grid-template-columns: minmax(180px, 260px) minmax(0, 1fr);
+  gap: var(--spacing-lg);
+  padding: var(--spacing-lg) 0;
+  border-top: 1px solid var(--colors-hairline);
+}
+.ptx-row:last-child { padding-bottom: 0; }
+.ptx-row__title {
+  margin: 0;
+  font-size: 15px;
+  font-weight: 600;
+  line-height: 1.35;
+  color: var(--colors-ink);
+}
+.ptx-row__controls {
+  display: flex;
+  align-items: flex-end;
+  gap: var(--spacing-sm);
+  flex-wrap: wrap;
+}
+.ptx-row__controls--stack { flex-direction: column; align-items: flex-start; }
+.ptx-fields { display: flex; align-items: flex-end; gap: var(--spacing-sm); flex-wrap: wrap; }
+.ptx-field { display: flex; flex-direction: column; gap: 6px; }
+.ptx-field--grow { flex: 1 1 320px; max-width: 420px; }
+.ptx-row__controls > form, .ptx-row__controls .ptx-fields:has(.ptx-field--grow) { flex: 1 1 auto; }
+.ptx-field .field { margin: 0; }
+.ptx-label { font-size: 12px; font-weight: 500; color: var(--colors-body); }
+.ptx-inline { display: flex; align-items: center; gap: var(--spacing-sm); flex-wrap: wrap; }
+
+.ptx-input {
+  height: 38px;
+  padding: 0 var(--spacing-sm);
+  font: inherit;
+  font-size: 14px;
+  color: var(--colors-ink);
+  background: var(--colors-canvas);
+  border: 1px solid var(--colors-hairline);
+  border-radius: var(--rounded-sm);
+}
+.ptx-input:focus { outline: none; border-color: var(--colors-info-border); box-shadow: 0 0 0 3px rgba(24, 29, 38, 0.06); }
+.ptx-input--sm { width: 132px; }
+.ptx-input--md { width: 180px; }
+.ptx-input--lg { width: 100%; }
+
+.ptx-button {
+  height: 38px;
+  padding: 0 var(--spacing-md);
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  font: inherit;
+  font-size: 14px;
+  font-weight: 500;
+  color: var(--colors-on-primary);
+  background: var(--colors-primary);
+  border: 1px solid transparent;
+  border-radius: var(--rounded-sm);
+  cursor: pointer;
+  white-space: nowrap;
+}
+.ptx-button:active { background: var(--colors-primary-active); }
+.ptx-button--ghost { color: var(--colors-ink); background: var(--colors-canvas); border-color: var(--colors-hairline); }
+.ptx-button--ghost:hover { border-color: var(--colors-ink); }
+
+@media (max-width: 720px) {
+  .ptx-panel { padding: var(--spacing-md); }
+  .ptx-row { grid-template-columns: 1fr; gap: var(--spacing-sm); }
+}
