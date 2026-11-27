@@ -2,9 +2,10 @@
 
 **Result:** fine-tuning works on this hardware and lifts Laya from near-useless
 zero-shot to 0.86 case-level selection accuracy on the extended eval set.
-**Jev could not be measured** (no `TYPESAFE_API_KEY` in this environment and
-no Jev precision/recall numbers recorded in the repository), so the
-"Laya reaches Jev" comparison is still open. Draft decision below; it is not
+**Jev was measured on the same set (2026-11-27) and is clearly ahead** at every
+threshold: selection 0.97 vs 0.86 at 0.55, recall 0.99 vs 0.88, ECE 0.044 vs
+0.097. Laya only wins on latency (~40-60 ms local vs ~270 ms API) and on keeping
+text in-house. Per the issue's rule, Jev stays. Draft decision below; it is not
 posted on the issue.
 
 ## Setup
@@ -82,20 +83,34 @@ CPU with the same floors.
 
 ## Jev
 
-Unavailable: `TYPESAFE_API_KEY` is not set here and the repository records no
-Jev precision/recall. `services/laya_sidecar/training/eval_trigger.py --backend jev`
-runs the same set with the production Jev prompt once a key is available.
-Context from #437 (issue text, not measured here): Laya zero-shot scored 0.362
-vs 0.318 baseline on a generic suite; Laya's own README reports Jev ahead
-zero-shot and level after ~40 confirmed answers on its benchmarks.
+Measured 2026-11-27 with `eval_trigger.py --backend jev` (model `jev-latest`,
+served as `jev-1.14.0`), same eval set, same production prompt as
+`Alethea.AI.TriggerMatcher.Jev`, 209 calls, 1 API timeout retried.
 
-## Draft decision for #524
+| threshold | Jev P | Jev R | Jev F1 | Jev selection | Laya fine-tuned selection |
+|---|---|---|---|---|---|
+| 0.15 (Jev's validation pick) | 0.829 | 0.993 | 0.903 | 0.943 | — |
+| 0.30 | 0.901 | 0.993 | 0.945 | 0.962 | 0.866 |
+| 0.50 | 0.942 | 0.993 | 0.967 | 0.971 | 0.857 |
+| **0.55** | **0.942** | **0.993** | **0.967** | **0.971** | **0.857** |
+| 0.70 | 0.960 | 0.980 | 0.970 | 0.971 | 0.871 |
+| 0.80 | 0.979 | 0.952 | 0.965 | 0.971 | 0.880 |
+| 0.90 | 0.985 | 0.918 | 0.950 | 0.957 | 0.890 |
 
-Laya fine-tuned on synthetic data is usable (selection 0.86, held-out topics
-0.82, ~60 ms on CPU, all local), so the adapter and sidecar are implemented and
-selectable (`TRIGGER_MATCHER_PROVIDER=laya`). Jev stays the default provider
-until the same eval set is run against Jev; switch only if Laya is at least
-level at the chosen operating point.
+At its validation threshold (0.15), by category: clear match 1.00, near miss
+0.84, multi-trigger 0.95, no match 0.97; held-out topics selection 0.88 (Laya
+0.82). Calibration: ECE 0.044, Brier 0.028 (Laya 0.097 / 0.119). Latency over
+the API: p50 268 ms, p95 369 ms, max 782 ms (Laya local p50 39-63 ms).
+
+## Decision for #524 (draft, not posted)
+
+Laya fine-tuned on synthetic data does **not** reach Jev: Jev leads on
+selection (0.97 vs 0.86 at 0.55), recall (0.99 vs 0.88), near misses and
+calibration at every threshold. Per the issue ("Si Laya no alcanza a Jev, se
+cierra la issue con los números y se mantiene Jev"), Jev stays the default.
+The Laya adapter and sidecar stay in the tree, opt-in
+(`TRIGGER_MATCHER_PROVIDER=laya`), for a second training round with more
+near-miss pairs and for the speaker-role task of #527.
 
 ## Reproduce
 

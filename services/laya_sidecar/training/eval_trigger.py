@@ -80,8 +80,17 @@ class JevBackend:
             self.url, data=body, method="POST",
             headers={"content-type": "application/json", "authorization": "Bearer " + self.api_key},
         )
-        with urllib.request.urlopen(request, timeout=30) as response:
-            answers = json.loads(response.read())["answers"]
+        # A rare slow API response must not abort a 290-call run: retry timeouts and
+        # count them, so the report can say how often the API stalled.
+        for attempt in range(3):
+            try:
+                with urllib.request.urlopen(request, timeout=30) as response:
+                    answers = json.loads(response.read())["answers"]
+                break
+            except TimeoutError:
+                self.timeouts = getattr(self, "timeouts", 0) + 1
+                if attempt == 2:
+                    raise
         return [float(answers["c%d" % i]["noul"]) for i in range(len(conditions))]
 
 
@@ -235,6 +244,7 @@ def main(argv=None):
     summary = summarize(scored, latencies, threshold, reason)
     summary["backend"] = args.backend
     summary["checkpoint"] = args.checkpoint
+    summary["api_timeouts_retried"] = getattr(backend, "timeouts", 0)
     Path(args.out).write_text(json.dumps({"summary": summary, "scored": scored}, ensure_ascii=False, indent=2))
     print(json.dumps({k: v for k, v in summary.items() if k != "per_threshold"}, indent=2))
     return 0
