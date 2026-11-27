@@ -82,88 +82,123 @@ defmodule AletheaWeb.BillingLive do
   def render(assigns) do
     ~H"""
     <div class="pt ptd-wrap" id="billing">
-      <div class="ptd-head">
-        <div>
-          <p class="pt-eyebrow">Suscripción</p>
-          <h1 class="pt-h1">Tu plan</h1>
+      <section class="ptx-panel">
+        <div class="ptx-panel__head">
+          <div>
+            <h1 class="ptx-title">Plan y pagos</h1>
+            <p class="ptx-desc">Tu suscripción a Alethea, el medio de pago y las facturas.</p>
+          </div>
+          <.link :if={@entitled} navigate={~p"/settings"} class="ptx-button ptx-button--ghost">
+            Volver a Configuración
+          </.link>
         </div>
-      </div>
 
-      <%= cond do %>
-        <% not @billing_enabled -> %>
-          <section id="billing-disabled" class="billing-card">
-            <p>La facturación no está activa en este entorno. Tenés acceso completo.</p>
-            <.link navigate={~p"/dashboard"} class="button-primary button-primary--sm">
-              Ir al panel
-            </.link>
-          </section>
-        <% @processing and not @entitled -> %>
-          <section id="billing-processing" class="billing-card" role="status" aria-live="polite">
-            <h2 class="billing-card__title">Estamos procesando tu pago</h2>
-            <p>
-              Paddle nos está confirmando el pago. Esta página se actualiza sola apenas llegue la confirmación; no hace falta que pagues de nuevo.
-            </p>
-          </section>
-        <% true -> %>
-          <section :if={@subscription} id="billing-status" class="billing-card">
-            <h2 class="billing-card__title">Estado: {status_label(@subscription)}</h2>
-            <p :if={date = period_date(@subscription)} id="billing-period">
-              {period_label(@subscription)}: {date}
-            </p>
-            <div class="billing-card__actions">
-              <.link
-                :if={@entitled}
-                navigate={~p"/dashboard"}
-                class="button-primary button-primary--sm"
-              >
-                Ir al panel
-              </.link>
-              <button
-                :if={@subscription.paddle_customer_id}
-                id="billing-portal"
-                type="button"
-                phx-click="open_portal"
-                class="button-secondary button-secondary--sm"
-              >
-                Gestionar pago y facturas
-              </button>
+        <%= cond do %>
+          <% not @billing_enabled -> %>
+            <div id="billing-disabled" class="ptx-settings">
+              <div class="ptx-row">
+                <div class="ptx-row__meta">
+                  <h2 class="ptx-row__title">Estado</h2>
+                  <p class="ptx-desc">Los pagos no están activos en este entorno.</p>
+                </div>
+                <div class="ptx-row__controls ptx-row__controls--center">
+                  <span class="pt-pill pt-pill--ok">Acceso completo</span>
+                </div>
+              </div>
             </div>
-          </section>
+          <% @processing and not @entitled -> %>
+            <div
+              id="billing-processing"
+              class="ptx-settings"
+              role="status"
+              aria-live="polite"
+            >
+              <div class="ptx-row">
+                <div class="ptx-row__meta">
+                  <h2 class="ptx-row__title">Estamos procesando tu pago</h2>
+                  <p class="ptx-desc">
+                    Paddle nos está confirmando el pago. Esta página se actualiza sola apenas
+                    llegue la confirmación; no hace falta que pagues de nuevo.
+                  </p>
+                </div>
+              </div>
+            </div>
+          <% true -> %>
+            <div :if={@subscription} id="billing-status" class="ptx-settings">
+              <div class="ptx-row">
+                <div class="ptx-row__meta">
+                  <h2 class="ptx-row__title">Estado</h2>
+                  <p class="ptx-desc">Tu suscripción actual.</p>
+                </div>
+                <div class="ptx-row__controls ptx-row__controls--center">
+                  <span class={["pt-pill", @entitled && "pt-pill--ok"]}>
+                    {status_label(@subscription)}
+                  </span>
+                </div>
+              </div>
 
-          <section
-            :if={not @entitled}
-            id="billing-plans"
-            phx-hook="PaddleCheckout"
-            data-config={Jason.encode!(@checkout)}
+              <div :if={date = period_date(@subscription)} id="billing-period" class="ptx-row">
+                <div class="ptx-row__meta">
+                  <h2 class="ptx-row__title">{period_label(@subscription)}</h2>
+                </div>
+                <div class="ptx-row__controls ptx-row__controls--center">
+                  <p class="ptx-value">{date}</p>
+                </div>
+              </div>
+
+              <div :if={@subscription.paddle_customer_id} class="ptx-row">
+                <div class="ptx-row__meta">
+                  <h2 class="ptx-row__title">Medio de pago y facturas</h2>
+                  <p class="ptx-desc">Se gestionan en el portal seguro de Paddle.</p>
+                </div>
+                <div class="ptx-row__controls ptx-row__controls--center">
+                  <button
+                    id="billing-portal"
+                    type="button"
+                    phx-click="open_portal"
+                    class="ptx-button ptx-button--ghost"
+                  >
+                    Gestionar pago y facturas
+                  </button>
+                </div>
+              </div>
+            </div>
+        <% end %>
+      </section>
+
+      <section
+        :if={@billing_enabled and not (@processing and not @entitled) and not @entitled}
+        id="billing-plans"
+        class="ptx-panel"
+        style="margin-top: var(--spacing-lg);"
+        phx-hook="PaddleCheckout"
+        data-config={Jason.encode!(@checkout)}
+      >
+        <div class="ptx-panel__head">
+          <div>
+            <h2 class="ptx-title">Elegí un plan</h2>
+            <p class="ptx-desc">
+              Para usar el espacio clínico necesitás una suscripción activa. Tus pacientes y tu
+              historial se conservan.
+            </p>
+          </div>
+        </div>
+        <div class="billing-plans">
+          <article
+            :for={price_id <- @checkout.price_ids}
+            id={"plan-#{price_id}"}
+            class="ptx-plan"
+            data-price-id={price_id}
           >
-            <p class="billing-intro">
-              Para usar el espacio clínico necesitás una suscripción activa. Tus pacientes y tu historial se conservan.
-            </p>
-            <div class="billing-plans">
-              <article
-                :for={price_id <- @checkout.price_ids}
-                id={"plan-#{price_id}"}
-                class="billing-card billing-plan"
-                data-price-id={price_id}
-              >
-                <h2 class="billing-card__title" data-price-name>Plan</h2>
-                <p class="billing-plan__price" data-price-total>—</p>
-                <p class="billing-plan__cycle" data-price-cycle></p>
-                <button
-                  type="button"
-                  class="button-primary button-primary--sm"
-                  data-checkout={price_id}
-                >
-                  Suscribirme
-                </button>
-              </article>
-            </div>
-          </section>
-      <% end %>
-
-      <p class="billing-footer">
-        <.link href={~p"/logout"} method="delete" id="billing-logout">Cerrar sesión</.link>
-      </p>
+            <h3 class="ptx-row__title" data-price-name>Plan</h3>
+            <p class="ptx-plan__price" data-price-total>—</p>
+            <p class="ptx-desc" data-price-cycle></p>
+            <button type="button" class="ptx-button" data-checkout={price_id}>
+              Suscribirme
+            </button>
+          </article>
+        </div>
+      </section>
     </div>
     """
   end

@@ -3998,3 +3998,23 @@ button.phx-submit-loading::after,
 .ptx-row__controls--stack .field { margin: 0; }
 a.ptx-button { text-decoration: none; }
 #account-plan .ptx-row__controls { align-items: center; }
+
+/* Plan y pagos — same panels and rows as Configuración. */
+.ptx-row__controls--center { align-items: center; }
+#billing .billing-plans { margin-top: var(--spacing-md); }
+.ptx-plan {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding: var(--spacing-md);
+  border: 1px solid var(--colors-hairline);
+  border-radius: var(--rounded-md);
+}
+.ptx-plan__price {
+  margin: 4px 0 0;
+  font-size: 22px;
+  font-weight: 600;
+  color: var(--colors-ink);
+  font-variant-numeric: tabular-nums;
+}
+.ptx-plan .ptx-button { margin-top: var(--spacing-sm); align-self: flex-start; }
