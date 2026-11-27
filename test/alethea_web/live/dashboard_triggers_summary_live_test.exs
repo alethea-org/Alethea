@@ -181,12 +181,8 @@ defmodule AletheaWeb.DashboardTriggersSummaryLiveTest do
       assert has_element?(view, "#trigger-metric-inactive", "1")
       assert has_element?(view, "#triggers-total-badge", "2")
 
-      # Switch to Patient 2 within the same view via the patient switcher
-      view
-      |> form("#patient-switcher", %{patient_id: patient2.id})
-      |> render_change()
-
-      assert_patch(view, ~p"/dashboard/patients/#{patient2.id}")
+      # Switch to Patient 2 within the same view
+      render_patch(view, ~p"/dashboard/patients/#{patient2.id}")
 
       # Counts must reflect Patient 2 (0 triggers), no leakage from Patient 1
       assert has_element?(view, "#triggers-summary-empty")

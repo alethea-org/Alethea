@@ -178,24 +178,6 @@
               Archivado
             </span>
           </div>
-
-          <.form for={%{}} id="patient-switcher" phx-change="switch_patient">
-            <select
-              id="patient-switcher-select"
-              name="patient_id"
-              aria-label="Ir a otro paciente"
-              class="text-input text-input--compact"
-            >
-              <option value="">Ir a otro paciente…</option>
-              <option
-                :for={patient <- @patients}
-                :if={patient.id != @selected_patient.id}
-                value={patient.id}
-              >
-                {patient.alias}
-              </option>
-            </select>
-          </.form>
         </div>
 
         <nav id="patient-tabs" class="ptp-tabs" aria-label="Secciones del paciente">

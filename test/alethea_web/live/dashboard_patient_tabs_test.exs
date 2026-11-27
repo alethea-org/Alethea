@@ -396,28 +396,20 @@ defmodule AletheaWeb.DashboardPatientTabsTest do
       assert has_element?(view, "#my-week-agenda")
     end
 
-    test "the switcher jumps to another patient", %{
-      conn: conn,
-      professional: professional,
-      patient: patient
-    } do
-      other = create_patient!(professional)
+    test "there is no patient switcher in the patient header", %{conn: conn, patient: patient} do
       {:ok, view, _html} = live(conn, ~p"/dashboard/patients/#{patient.id}")
 
-      view |> form("#patient-switcher", %{"patient_id" => other.id}) |> render_change()
-
-      assert_patch(view, ~p"/dashboard/patients/#{other.id}")
-      assert view |> element("#patient-header h1") |> render() =~ other.alias
+      refute has_element?(view, "#patient-switcher")
     end
 
-    test "the switcher cannot open another professional's patient", %{
+    test "another professional's patient URL cannot be opened", %{
       conn: conn,
       patient: patient
     } do
       stranger = create_patient!(create_professional!())
       {:ok, view, _html} = live(conn, ~p"/dashboard/patients/#{patient.id}")
 
-      render_hook(view, "switch_patient", %{"patient_id" => stranger.id})
+      render_patch(view, ~p"/dashboard/patients/#{stranger.id}")
 
       assert_patch(view, ~p"/dashboard")
       refute render(view) =~ stranger.alias

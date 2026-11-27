@@ -278,15 +278,6 @@ defmodule AletheaWeb.DashboardLive do
     {:noreply, socket}
   end
 
-  # Patient switcher in the patient header: a plain <select>, so an
-  # empty value (the placeholder) does nothing. `find_patient/2` in
-  # `handle_params` authorizes the id, so nothing here trusts it.
-  def handle_event("switch_patient", %{"patient_id" => ""}, socket), do: {:noreply, socket}
-
-  def handle_event("switch_patient", %{"patient_id" => patient_id}, socket) do
-    {:noreply, push_patch(socket, to: ~p"/dashboard/patients/#{patient_id}")}
-  end
-
   # Patient settings act only on the already-authorized selected patient,
   # and only on a real record (mock-mode patients are plain maps).
   def handle_event(event, _params, %{assigns: %{selected_patient: patient}} = socket)
