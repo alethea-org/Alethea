@@ -3716,3 +3716,64 @@ button.phx-submit-loading::after,
   padding-top: var(--spacing-lg);
   border-top: 1px solid var(--colors-hairline);
 }
+
+/* Journaling tab — header, two columns, emotion chips, tooltip. */
+.ptj-title { display: flex; align-items: center; gap: 10px; }
+.ptj-actions { display: flex; align-items: center; gap: 12px; }
+.ptj-columns {
+  display: grid;
+  grid-template-columns: minmax(0, 2fr) minmax(0, 1fr);
+  gap: var(--spacing-md);
+  align-items: start;
+}
+@media (max-width: 760px) { .ptj-columns { grid-template-columns: 1fr; } }
+.ptj-summaries .scroll-panel { max-height: 70vh; }
+.session-summary {
+  display: block;
+  width: 100%;
+  text-align: left;
+  padding: 10px 12px;
+  margin-bottom: 8px;
+  border: 1px solid var(--colors-hairline);
+  border-radius: var(--rounded-md);
+  background: var(--colors-canvas);
+  cursor: pointer;
+  font: inherit;
+  color: inherit;
+}
+.session-summary:hover { border-color: var(--colors-ink); }
+.session-summary--on { border-color: var(--colors-ink); box-shadow: 0 0 0 1px var(--colors-ink); }
+.chat-line--in-session .chat-bubble { box-shadow: 0 0 0 2px var(--colors-ink); }
+.emotion-chip {
+  display: inline-block;
+  margin-top: 3px;
+  padding: 1px 8px;
+  border-radius: 999px;
+  font-size: 11px;
+  border: 1px solid var(--colors-hairline);
+}
+.emotion-chip--joy { background: #eaf6ec; color: #23683a; border-color: #cbe8d3; }
+.emotion-chip--sadness { background: #eaf0fa; color: #2b4f86; border-color: #cddbf2; }
+.emotion-chip--anger { background: #fbecea; color: #9a2f24; border-color: #f3d0cb; }
+.emotion-chip--fear { background: #f3eefa; color: #5b3d8c; border-color: #e0d4f1; }
+.emotion-chip--neutral { background: #f2f3f5; color: #4a515c; border-color: #e1e4e8; }
+.has-tooltip { position: relative; display: inline-flex; }
+.has-tooltip::after {
+  content: attr(data-tooltip);
+  position: absolute;
+  top: calc(100% + 8px);
+  right: 0;
+  width: 280px;
+  padding: 10px 12px;
+  border-radius: var(--rounded-md);
+  background: var(--colors-ink);
+  color: #fff;
+  font-size: 12px;
+  line-height: 1.4;
+  white-space: normal;
+  opacity: 0;
+  pointer-events: none;
+  transition: opacity 120ms ease;
+  z-index: 20;
+}
+.has-tooltip:hover::after, .has-tooltip:focus-within::after { opacity: 1; }

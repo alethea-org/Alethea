@@ -1,7 +1,7 @@
 defmodule AletheaWeb.DashboardLive do
   use AletheaWeb, :live_view
 
-  @patient_tab_ids ~w(resumen conversacion chat-clinico notas sesiones triggers conductas configuracion)
+  @patient_tab_ids ~w(resumen journaling chat-clinico notas sesiones triggers conductas configuracion)
   import Ecto.Query
   require Logger
   alias Alethea.Accounts
@@ -103,7 +103,7 @@ defmodule AletheaWeb.DashboardLive do
       |> assign(:telegram_statuses, telegram_statuses)
       |> assign(:invited_ids, MapSet.new())
       |> assign(:invite_panel, nil)
-      |> stream(:decrypted_messages, [])
+      |> stream(:decrypted_messages, [], dom_id: &"journaling-message-#{&1.id}")
       |> stream(:target_behaviors, [], dom_id: &"target-behavior-#{&1.id}")
 
     {:ok, socket}
@@ -140,17 +140,26 @@ defmodule AletheaWeb.DashboardLive do
 
       # Switching tabs on the same patient keeps everything already loaded.
       # The decrypted chat is the exception: its stream items are dropped
-      # from server memory once sent, so leaving Conversación locks it
+      # from server memory once sent, so leaving Journaling locks it
       # again and coming back asks for a new (audited) decrypt.
       same_patient?(socket, patient) ->
         socket
         |> assign(:tab, tab)
-        |> lock_chat_unless(tab == "conversacion")
+        |> lock_chat_unless(tab == "journaling")
+        |> reload_summaries_if(tab == "journaling", patient)
 
       true ->
         open_patient(socket, patient, id, tab)
     end
   end
+
+  # Stream items are sent once and then dropped from server memory. The
+  # summaries only render in the Journaling tab, so entering it from
+  # another tab has to send the first page again.
+  defp reload_summaries_if(socket, false, _patient), do: socket
+
+  defp reload_summaries_if(socket, true, patient),
+    do: load_first_session_summaries_page(socket, patient, socket.assigns.use_mock_data)
 
   defp lock_chat_unless(socket, true), do: socket
 
@@ -194,7 +203,7 @@ defmodule AletheaWeb.DashboardLive do
   # Tabs of the patient view, in display order: `{url segment, label}`.
   @patient_tabs [
     {"resumen", "Resumen"},
-    {"conversacion", "Conversación"},
+    {"journaling", "Journaling"},
     {"chat-clinico", "Chat clínico"},
     {"notas", "Notas clínicas"},
     {"sesiones", "Sesiones grabadas"},
@@ -261,7 +270,7 @@ defmodule AletheaWeb.DashboardLive do
       socket
       |> assign(:chat_decrypted, true)
       |> assign(:chat_message_count, message_count)
-      |> stream(:decrypted_messages, decrypted_messages, reset: true)
+      |> stream(:decrypted_messages, journaling_messages(decrypted_messages, socket), reset: true)
 
     {:noreply, socket}
   end
@@ -739,9 +748,131 @@ defmodule AletheaWeb.DashboardLive do
     end
   end
 
-  # Telegram status, the invite/regenerate button and the invite panel.
-  # Rendered in the Conversación tab while the patient is not connected,
-  # and in Configuración to re-invite.
+  @invite_hint "Tu paciente todavía no se conectó a Telegram. Invitalo para empezar. " <>
+                 "Generá un enlace de Telegram para que el paciente se conecte a Alethea. " <>
+                 "El código de 6 dígitos vence a los 10 minutos."
+
+  # Telegram connection status as a pill ("Conectado" / "Sin conectar").
+  attr :patient, :map, required: true
+  attr :telegram_statuses, :map, required: true
+
+  defp tg_status_pill(assigns) do
+    ~H"""
+    <span id={"tg-status-" <> @patient.id} class={tg_status_class(@telegram_statuses, @patient.id)}>
+      {tg_status_label(@telegram_statuses, @patient.id)}
+    </span>
+    """
+  end
+
+  # Invitar / Regenerar. `tooltip` wraps it with the hover explanation.
+  attr :patient, :map, required: true
+  attr :telegram_statuses, :map, required: true
+  attr :invited_ids, :any, required: true
+  attr :tooltip, :boolean, default: false
+
+  defp tg_invite_button(assigns) do
+    assigns = assign(assigns, :hint, @invite_hint)
+
+    ~H"""
+    <span class={@tooltip && "has-tooltip"} data-tooltip={@tooltip && @hint}>
+      <button
+        id={"tg-btn-" <> @patient.id}
+        type="button"
+        phx-click={tg_button_event(@telegram_statuses, @patient.id, @invited_ids)}
+        phx-value-id={@patient.id}
+        disabled={tg_status(@telegram_statuses, @patient.id) == :connected}
+        aria-description={@tooltip && @hint}
+        class="button-secondary button-secondary--sm"
+      >
+        {tg_button_label(@telegram_statuses, @patient.id, @invited_ids)}
+      </button>
+    </span>
+    """
+  end
+
+  # The generated link and 6-digit code.
+  attr :patient, :map, required: true
+  attr :invite_panel, :map, default: nil
+
+  defp invite_panel(assigns) do
+    ~H"""
+    <%!-- Invite disclosure — an inline region, never a modal: the
+         professional reads the code off the screen while talking to
+         the patient, so it must not trap focus or hide the column
+         behind it. --%>
+    <section
+      :if={@invite_panel && @invite_panel.patient_id == @patient.id}
+      id="telegram-invite-panel"
+      role="region"
+      aria-live="polite"
+      aria-labelledby="invite-panel-title"
+      class="invite-panel"
+    >
+      <div class="invite-panel__head">
+        <div>
+          <h3 id="invite-panel-title" class="invite-panel__title">
+            Invitación para <span id="invite-patient-alias">{@invite_panel.patient_alias}</span>
+          </h3>
+
+          <p class="pta-hint">Compartí una de estas opciones con el paciente.</p>
+        </div>
+
+        <button
+          id="invite-dismiss"
+          type="button"
+          phx-click="dismiss_invite"
+          aria-label="Ocultar invitación"
+          class="button-secondary button-secondary--sm"
+        >
+          Ocultar
+        </button>
+      </div>
+
+      <p :if={@invite_panel.deep_link} class="pta-hint" style="margin:0 0 6px;">
+        Enlace de Telegram
+      </p>
+
+      <.link
+        :if={@invite_panel.deep_link}
+        id="invite-deep-link"
+        href={@invite_panel.deep_link}
+        target="_blank"
+        rel="noopener noreferrer"
+        class="pta-code-link"
+        style="margin-bottom:14px;"
+      >
+        {@invite_panel.deep_link}
+      </.link>
+      <p class="pta-hint" style="margin:0 0 6px;">Código de 6 dígitos</p>
+
+      <div id="invite-six-digit" class="pta-code" style="margin-bottom:14px;">
+        {@invite_panel.six_digit_code}
+      </div>
+
+      <div class="invite-panel__foot">
+        <p class="pta-hint" style="margin:0;">
+          Vence a las
+          <span id="invite-expires-at" class="pta-hint__strong">
+            {Calendar.strftime(@invite_panel.expires_at, "%H:%M")}
+          </span>
+          — el paciente tiene 10 minutos para usarlo.
+        </p>
+
+        <button
+          id="invite-regenerate"
+          type="button"
+          phx-click="regenerate_invite"
+          phx-value-id={@invite_panel.patient_id}
+          class="button-secondary button-secondary--sm"
+        >
+          Regenerar
+        </button>
+      </div>
+    </section>
+    """
+  end
+
+  # Status, button and panel together (Configuración).
   attr :patient, :map, required: true
   attr :telegram_statuses, :map, required: true
   attr :invited_ids, :any, required: true
@@ -751,98 +882,14 @@ defmodule AletheaWeb.DashboardLive do
     ~H"""
     <div>
       <div style="display:flex; align-items:center; gap:10px; flex-wrap:wrap; margin-bottom:10px;">
-        <span
-          id={"tg-status-" <> @patient.id}
-          class={tg_status_class(@telegram_statuses, @patient.id)}
-        >
-          {tg_status_label(@telegram_statuses, @patient.id)}
-        </span>
-        <button
-          id={"tg-btn-" <> @patient.id}
-          type="button"
-          phx-click={tg_button_event(@telegram_statuses, @patient.id, @invited_ids)}
-          phx-value-id={@patient.id}
-          disabled={tg_status(@telegram_statuses, @patient.id) == :connected}
-          class="button-secondary button-secondary--sm"
-        >
-          {tg_button_label(@telegram_statuses, @patient.id, @invited_ids)}
-        </button>
+        <.tg_status_pill patient={@patient} telegram_statuses={@telegram_statuses} />
+        <.tg_invite_button
+          patient={@patient}
+          telegram_statuses={@telegram_statuses}
+          invited_ids={@invited_ids}
+        />
       </div>
-
-      <%!-- Invite disclosure — an inline region, never a modal: the
-           professional reads the code off the screen while talking to
-           the patient, so it must not trap focus or hide the column
-           behind it. --%>
-      <section
-        :if={@invite_panel && @invite_panel.patient_id == @patient.id}
-        id="telegram-invite-panel"
-        role="region"
-        aria-live="polite"
-        aria-labelledby="invite-panel-title"
-        class="invite-panel"
-      >
-        <div class="invite-panel__head">
-          <div>
-            <h3 id="invite-panel-title" class="invite-panel__title">
-              Invitación para <span id="invite-patient-alias">{@invite_panel.patient_alias}</span>
-            </h3>
-
-            <p class="pta-hint">Compartí una de estas opciones con el paciente.</p>
-          </div>
-
-          <button
-            id="invite-dismiss"
-            type="button"
-            phx-click="dismiss_invite"
-            aria-label="Ocultar invitación"
-            class="button-secondary button-secondary--sm"
-          >
-            Ocultar
-          </button>
-        </div>
-
-        <p :if={@invite_panel.deep_link} class="pta-hint" style="margin:0 0 6px;">
-          Enlace de Telegram
-        </p>
-
-        <.link
-          :if={@invite_panel.deep_link}
-          id="invite-deep-link"
-          href={@invite_panel.deep_link}
-          target="_blank"
-          rel="noopener noreferrer"
-          class="pta-code-link"
-          style="margin-bottom:14px;"
-        >
-          {@invite_panel.deep_link}
-        </.link>
-        <p class="pta-hint" style="margin:0 0 6px;">Código de 6 dígitos</p>
-
-        <div id="invite-six-digit" class="pta-code" style="margin-bottom:14px;">
-          {@invite_panel.six_digit_code}
-        </div>
-
-        <div class="invite-panel__foot">
-          <p class="pta-hint" style="margin:0;">
-            Vence a las
-            <span id="invite-expires-at" class="pta-hint__strong">
-              {Calendar.strftime(@invite_panel.expires_at, "%H:%M")}
-            </span>
-            — el paciente tiene 10 minutos para usarlo.
-          </p>
-
-          <button
-            id="invite-regenerate"
-            type="button"
-            phx-click="regenerate_invite"
-            phx-value-id={@invite_panel.patient_id}
-            class="button-secondary button-secondary--sm"
-          >
-            Regenerar
-          </button>
-        </div>
-      </section>
-
+      <.invite_panel patient={@patient} invite_panel={@invite_panel} />
       <p class="pta-hint pta-hint--xs" style="margin:0;">
         Generá un enlace de Telegram para que el paciente se conecte a Alethea. El código de 6 dígitos vence a los 10 minutos.
       </p>
@@ -1518,4 +1565,80 @@ defmodule AletheaWeb.DashboardLive do
     |> assign(:patients, patients)
     |> assign(:by_day, by_day(patients))
   end
+
+  # Journaling column: oldest message first. Each message carries its
+  # dominant emotion (`emotion_analyses`) and the id of the journaling
+  # session summary whose period contains it, so clicking a summary can
+  # highlight its messages in the browser without another decrypt.
+  defp journaling_messages(messages, socket) do
+    messages = Enum.sort_by(messages, & &1.timestamp, DateTime)
+
+    {emotions, summaries} =
+      if socket.assigns.use_mock_data or messages == [] do
+        {%{}, []}
+      else
+        patient_id = socket.assigns.selected_patient.id
+        ids = Enum.map(messages, & &1.id)
+
+        emotions =
+          Alethea.Repo.all(
+            from(e in Alethea.Clinical.EmotionAnalysis,
+              where: e.message_id in ^ids,
+              select: {e.message_id, e.dominant_label}
+            )
+          )
+          |> Map.new()
+
+        oldest = List.first(messages).timestamp
+
+        summaries =
+          Alethea.Clinical.list_session_summaries(patient_id, DateTime.add(oldest, -1, :day))
+
+        {emotions, summaries}
+      end
+
+    {tagged, _seen} =
+      Enum.map_reduce(messages, MapSet.new(), fn msg, seen ->
+        session_id = session_for(msg.timestamp, summaries)
+        first? = session_id != nil and not MapSet.member?(seen, session_id)
+
+        msg =
+          msg
+          |> Map.put(:emotion, Map.get(emotions, msg.id))
+          |> Map.put(:session_id, session_id)
+          |> Map.put(:session_first?, first?)
+
+        {msg, if(session_id, do: MapSet.put(seen, session_id), else: seen)}
+      end)
+
+    tagged
+  end
+
+  defp session_for(timestamp, summaries) do
+    Enum.find_value(summaries, fn summary ->
+      if DateTime.compare(timestamp, summary.period_start) != :lt and
+           DateTime.compare(timestamp, summary.period_end) != :gt,
+         do: summary.id
+    end)
+  end
+
+  # Highlights a session's messages and scrolls to the first one.
+  defp highlight_session(summary_id) do
+    JS.remove_class("chat-line--in-session", to: "#chat-history-panel .chat-line")
+    |> JS.add_class("chat-line--in-session",
+      to: ~s(#chat-history-panel [data-session="#{summary_id}"])
+    )
+    |> JS.remove_class("session-summary--on", to: "#journaling-summaries .session-summary")
+    |> JS.add_class("session-summary--on", to: "#session-summary-#{summary_id}")
+    |> JS.dispatch("alethea:scroll-into-view",
+      to: ~s(#chat-history-panel [data-session-first="#{summary_id}"])
+    )
+  end
+
+  defp emotion_label("joy"), do: "alegría"
+  defp emotion_label("sadness"), do: "tristeza"
+  defp emotion_label("anger"), do: "enojo"
+  defp emotion_label("fear"), do: "miedo"
+  defp emotion_label("neutral"), do: "neutral"
+  defp emotion_label(_other), do: nil
 end

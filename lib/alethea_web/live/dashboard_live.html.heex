@@ -464,122 +464,140 @@
             <EmotionChart.emotion_chart daily_data={@emotion_chart_data} />
           </div>
         </div>
-        <%!-- Session snapshots — past clinical sessions --%>
-        <h3 class="pt-h2">Sesiones anteriores</h3>
-
-        <div :if={@session_summaries_empty?} class="empty-state">
-          <p class="empty-state__text" style="margin-bottom:0;">
-            Sin sesiones con seguimiento clínico aún.
-          </p>
-        </div>
-
-        <div
-          :if={!@session_summaries_empty?}
-          id="session-summaries-panel"
-          class="scroll-panel"
-          phx-viewport-bottom={!@session_summaries_end? && "load_more_session_summaries"}
-        >
-          <div id="session-summaries" phx-update="stream" class="pta-timeline">
-            <div
-              :for={{dom_id, summary} <- @streams.session_summaries}
-              id={dom_id}
-              class="pta-timeline__item"
-            >
-              <div style="display:flex; align-items:center; gap:8px; margin-bottom:4px;">
-                <strong style="font-size:13px;">{format_summary_date(summary.period_end)}</strong>
-                <span class={"pt-pill " <> status_pill(summary.status_level)}>
-                  {summary.status_level}
-                </span>
-              </div>
-
-              <p class="pt-muted">{summary.summary_text}</p>
-            </div>
-          </div>
-
-          <div :if={!@session_summaries_end?} class="scroll-panel__more">
-            <button
-              id="load-more-session-summaries"
-              type="button"
-              class="button-secondary button-secondary--sm"
-              phx-click="load_more_session_summaries"
-            >
-              Cargar más
-            </button>
-          </div>
-        </div>
       </div>
-      <%!-- ── Conversación — the Telegram chat, full width ── --%>
-      <section :if={@tab == "conversacion"} id="tab-conversacion" class="pt-card">
-        <div class="pt-card__head">
-          <span class="pt-h2">Conversación</span>
-          <span class="pt-eyebrow">Telegram</span>
+      <%!-- ── Journaling — the Telegram chat and its session summaries ── --%>
+      <section :if={@tab == "journaling"} id="tab-journaling" class="pt-card">
+        <div id="journaling-head" class="pt-card__head">
+          <div class="ptj-title">
+            <h2 class="pt-h2" style="margin:0;">Journaling</h2>
+            <.tg_status_pill patient={@selected_patient} telegram_statuses={@telegram_statuses} />
+          </div>
+
+          <div id="journaling-head-actions" class="ptj-actions">
+            <span class="pt-eyebrow">Telegram</span>
+            <.tg_invite_button
+              :if={tg_status(@telegram_statuses, @selected_patient.id) != :connected}
+              patient={@selected_patient}
+              telegram_statuses={@telegram_statuses}
+              invited_ids={@invited_ids}
+              tooltip
+            />
+          </div>
         </div>
 
         <div class="pt-card__body">
-          <%= if tg_status(@telegram_statuses, @selected_patient.id) != :connected do %>
-            <div id="conversation-invite">
-              <p class="pta-hint" style="margin-top:0;">
-                Tu paciente todavía no se conectó a Telegram. Invitalo para empezar.
-              </p>
-              <.telegram_invite
-                patient={@selected_patient}
-                telegram_statuses={@telegram_statuses}
-                invited_ids={@invited_ids}
-                invite_panel={@invite_panel}
-              />
-            </div>
-          <% end %>
-          <div :if={!@chat_decrypted} id="conversation-locked" class="empty-state">
-            <.icon name="hero-lock-closed" class="empty-state__icon" />
-            <p class="empty-state__title">Conversación cifrada</p>
+          <.invite_panel patient={@selected_patient} invite_panel={@invite_panel} />
 
-            <p class="empty-state__text">
-              Se descifra solo cuando la abrís, y cada apertura queda registrada.
-            </p>
+          <div class="ptj-columns">
+            <%!-- Left: the messages, each with its dominant emotion --%>
+            <div class="ptj-chat">
+              <div :if={!@chat_decrypted} id="conversation-locked" class="empty-state">
+                <.icon name="hero-lock-closed" class="empty-state__icon" />
+                <p class="empty-state__title">Conversación cifrada</p>
 
-            <button
-              id="decrypt-chat-button"
-              type="button"
-              phx-click="decrypt_chat"
-              class="button-primary button-primary--sm"
-            >
-              Descifrar conversación
-            </button>
-          </div>
+                <p class="empty-state__text">
+                  Se descifra solo cuando la abrís, y cada apertura queda registrada.
+                </p>
 
-          <div
-            :if={@chat_decrypted && @chat_message_count == 0}
-            id="conversation-empty"
-            class="empty-state"
-          >
-            <p class="empty-state__text" style="margin-bottom:0;">
-              Todavía no hay mensajes.
-            </p>
-          </div>
-          <div
-            :if={@chat_decrypted && @chat_message_count > 0}
-            id="chat-history-panel"
-            phx-update="stream"
-            class="pta-chatlog pta-chatlog--full"
-          >
-            <div
-              :for={{id, msg} <- @streams.decrypted_messages}
-              id={id}
-              class={["chat-line", msg.direction == "outbound" && "chat-line--out"]}
-            >
-              <div class="pta-chatlog__time">
-                {Calendar.strftime(msg.timestamp, "%H:%M")}
-                <span
-                  :if={msg.media_type == "voice"}
-                  id={"#{id}-voice"}
-                  class="pta-chatlog__media"
+                <button
+                  id="decrypt-chat-button"
+                  type="button"
+                  phx-click="decrypt_chat"
+                  class="button-primary button-primary--sm"
                 >
-                  Nota de voz
-                </span>
+                  Descifrar conversación
+                </button>
               </div>
 
-              <div class="chat-bubble">{msg.encrypted_content}</div>
+              <div
+                :if={@chat_decrypted && @chat_message_count == 0}
+                id="conversation-empty"
+                class="empty-state"
+              >
+                <p class="empty-state__text" style="margin-bottom:0;">
+                  Todavía no hay mensajes.
+                </p>
+              </div>
+
+              <div
+                :if={@chat_decrypted && @chat_message_count > 0}
+                id="chat-history-panel"
+                phx-update="stream"
+                class="pta-chatlog pta-chatlog--full"
+              >
+                <div
+                  :for={{id, msg} <- @streams.decrypted_messages}
+                  id={id}
+                  data-session={msg.session_id}
+                  data-session-first={msg.session_first? && msg.session_id}
+                  class={["chat-line", msg.direction == "outbound" && "chat-line--out"]}
+                >
+                  <div class="pta-chatlog__time">
+                    {Calendar.strftime(msg.timestamp, "%d/%m %H:%M")}
+                    <span
+                      :if={msg.media_type == "voice"}
+                      id={"#{id}-voice"}
+                      class="pta-chatlog__media"
+                    >
+                      Nota de voz
+                    </span>
+                  </div>
+
+                  <div class="chat-bubble">{msg.encrypted_content}</div>
+                  <span :if={msg.emotion} class={"emotion-chip emotion-chip--#{msg.emotion}"}>
+                    {emotion_label(msg.emotion)}
+                  </span>
+                </div>
+              </div>
             </div>
+            <%!-- Right: one summary per journaling session; a click
+                 highlights that session's messages on the left. --%>
+            <aside id="journaling-summaries" class="ptj-summaries">
+              <h3 class="pta-field-title">Resúmenes de sesiones</h3>
+
+              <p :if={@session_summaries_empty?} class="pta-hint" style="margin:0;">
+                Todavía no hay sesiones cerradas con resumen.
+              </p>
+
+              <div
+                :if={!@session_summaries_empty?}
+                id="session-summaries-panel"
+                class="scroll-panel"
+                phx-viewport-bottom={!@session_summaries_end? && "load_more_session_summaries"}
+              >
+                <div id="session-summaries" phx-update="stream">
+                  <div :for={{dom_id, summary} <- @streams.session_summaries} id={dom_id}>
+                    <button
+                      id={"session-summary-#{summary.id}"}
+                      type="button"
+                      class="session-summary"
+                      phx-click={highlight_session(summary.id)}
+                    >
+                      <span style="display:flex; align-items:center; gap:8px; margin-bottom:4px;">
+                        <strong style="font-size:13px;">
+                          {format_summary_date(summary.period_end)}
+                        </strong>
+                        <span class={"pt-pill " <> status_pill(summary.status_level)}>
+                          {summary.status_level}
+                        </span>
+                      </span>
+                      <span class="pt-muted">{summary.summary_text}</span>
+                    </button>
+                  </div>
+                </div>
+
+                <div :if={!@session_summaries_end?} class="scroll-panel__more">
+                  <button
+                    id="load-more-session-summaries"
+                    type="button"
+                    class="button-secondary button-secondary--sm"
+                    phx-click="load_more_session_summaries"
+                  >
+                    Cargar más
+                  </button>
+                </div>
+              </div>
+            </aside>
           </div>
         </div>
       </section>

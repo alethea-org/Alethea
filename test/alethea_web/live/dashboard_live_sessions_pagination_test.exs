@@ -24,7 +24,7 @@ defmodule AletheaWeb.DashboardLiveSessionsPaginationTest do
     } do
       insert_sessions(patient, 25)
 
-      {:ok, view, _html} = live(conn, ~p"/dashboard/patients/#{patient.id}")
+      {:ok, view, _html} = live(conn, ~p"/dashboard/patients/#{patient.id}/journaling")
 
       assert has_element?(view, "#session-summaries-panel.scroll-panel")
       assert session_item_count(view) == 20
@@ -42,7 +42,7 @@ defmodule AletheaWeb.DashboardLiveSessionsPaginationTest do
     test "firing load more twice does not duplicate sessions", %{conn: conn, patient: patient} do
       insert_sessions(patient, 25)
 
-      {:ok, view, _html} = live(conn, ~p"/dashboard/patients/#{patient.id}")
+      {:ok, view, _html} = live(conn, ~p"/dashboard/patients/#{patient.id}/journaling")
 
       render_hook(view, "load_more_session_summaries", %{})
       render_hook(view, "load_more_session_summaries", %{})
@@ -56,16 +56,16 @@ defmodule AletheaWeb.DashboardLiveSessionsPaginationTest do
     } do
       insert_sessions(patient, 20)
 
-      {:ok, view, _html} = live(conn, ~p"/dashboard/patients/#{patient.id}")
+      {:ok, view, _html} = live(conn, ~p"/dashboard/patients/#{patient.id}/journaling")
 
       assert session_item_count(view) == 20
       refute has_element?(view, "#load-more-session-summaries")
     end
 
     test "with no sessions the empty state is shown", %{conn: conn, patient: patient} do
-      {:ok, view, _html} = live(conn, ~p"/dashboard/patients/#{patient.id}")
+      {:ok, view, _html} = live(conn, ~p"/dashboard/patients/#{patient.id}/journaling")
 
-      assert render(view) =~ "Sin sesiones con seguimiento clínico aún."
+      assert render(view) =~ "Todavía no hay sesiones cerradas con resumen."
       refute has_element?(view, "#load-more-session-summaries")
       assert session_item_count(view) == 0
     end
@@ -75,7 +75,7 @@ defmodule AletheaWeb.DashboardLiveSessionsPaginationTest do
     view
     |> render()
     |> LazyHTML.from_fragment()
-    |> LazyHTML.query("#session-summaries .pta-timeline__item")
+    |> LazyHTML.query("#session-summaries .session-summary")
     |> Enum.count()
   end
 

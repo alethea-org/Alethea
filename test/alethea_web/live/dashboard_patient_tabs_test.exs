@@ -21,7 +21,7 @@ defmodule AletheaWeb.DashboardPatientTabsTest do
 
   @tabs [
     {"resumen", "Resumen"},
-    {"conversacion", "Conversación"},
+    {"journaling", "Journaling"},
     {"chat-clinico", "Chat clínico"},
     {"notas", "Notas clínicas"},
     {"sesiones", "Sesiones grabadas"},
@@ -124,14 +124,22 @@ defmodule AletheaWeb.DashboardPatientTabsTest do
     end
   end
 
-  describe "Conversación (S4, S5)" do
-    test "a patient not connected to Telegram sees the invite above the chat", %{
+  describe "Journaling (S4, S5)" do
+    test "the header shows the Telegram status by the title and Invitar in the corner", %{
       conn: conn,
       patient: patient
     } do
-      {:ok, view, _html} = live(conn, ~p"/dashboard/patients/#{patient.id}/conversacion")
+      {:ok, view, _html} = live(conn, ~p"/dashboard/patients/#{patient.id}/journaling")
 
-      assert has_element?(view, "#conversation-invite #tg-btn-#{patient.id}", "Invitar")
+      assert has_element?(view, "#journaling-head h2", "Journaling")
+      assert has_element?(view, "#journaling-head #tg-status-#{patient.id}", "Sin conectar")
+      assert has_element?(view, "#journaling-head-actions #tg-btn-#{patient.id}", "Invitar")
+
+      assert has_element?(
+               view,
+               ~s(#journaling-head-actions [data-tooltip*="El código de 6 dígitos vence a los 10 minutos"])
+             )
+
       assert has_element?(view, "#conversation-locked #decrypt-chat-button")
     end
 
@@ -139,7 +147,7 @@ defmodule AletheaWeb.DashboardPatientTabsTest do
       conn: conn,
       patient: patient
     } do
-      {:ok, view, _html} = live(conn, ~p"/dashboard/patients/#{patient.id}/conversacion")
+      {:ok, view, _html} = live(conn, ~p"/dashboard/patients/#{patient.id}/journaling")
 
       view |> element("#decrypt-chat-button") |> render_click()
 
@@ -147,6 +155,121 @@ defmodule AletheaWeb.DashboardPatientTabsTest do
       refute has_element?(view, "#chat-history-panel")
       refute has_element?(view, "#conversation-locked")
       assert Repo.get_by(AuditLog, action: "CHAT_DECRYPT", resource_id: patient.id)
+    end
+  end
+
+  describe "Journaling messages and session summaries" do
+    setup %{patient: patient} do
+      now = DateTime.utc_now() |> DateTime.truncate(:second)
+
+      {:ok, in_session} =
+        Alethea.Clinical.save_message(patient, "No pude dormir.", nil, "inbound", "spontaneous")
+
+      in_session =
+        in_session
+        |> Ecto.Changeset.change(timestamp: DateTime.add(now, -3600))
+        |> Repo.update!()
+
+      {:ok, outside} =
+        Alethea.Clinical.save_message(patient, "Hoy estuvo lindo.", nil, "inbound", "spontaneous")
+
+      Repo.insert!(%Alethea.Clinical.EmotionAnalysis{
+        message_id: in_session.id,
+        joy_score: 0.05,
+        sadness_score: 0.1,
+        anger_score: 0.05,
+        fear_score: 0.7,
+        neutral_score: 0.1,
+        dominant_label: "fear",
+        confidence: 0.7,
+        processed_at: now
+      })
+
+      {:ok, summary} =
+        Alethea.Clinical.save_summary(%{
+          patient_id: patient.id,
+          type: "session",
+          status_level: "Estable",
+          summary_text: "Charla sobre el insomnio.",
+          period_start: DateTime.add(now, -7200),
+          period_end: DateTime.add(now, -1800)
+        })
+
+      %{in_session: in_session, outside: outside, summary: summary}
+    end
+
+    test "each message shows its dominant emotion", %{
+      conn: conn,
+      patient: patient,
+      in_session: in_session,
+      outside: outside
+    } do
+      {:ok, view, _html} = live(conn, ~p"/dashboard/patients/#{patient.id}/journaling")
+      view |> element("#decrypt-chat-button") |> render_click()
+
+      assert has_element?(
+               view,
+               "#journaling-message-#{in_session.id} .emotion-chip--fear",
+               "miedo"
+             )
+
+      refute has_element?(view, "#journaling-message-#{outside.id} .emotion-chip")
+    end
+
+    test "summaries sit in their own column, also before decrypting", %{
+      conn: conn,
+      patient: patient,
+      summary: summary
+    } do
+      {:ok, view, _html} = live(conn, ~p"/dashboard/patients/#{patient.id}/journaling")
+
+      assert has_element?(
+               view,
+               "#journaling-summaries #session-summary-#{summary.id}",
+               "Charla sobre el insomnio."
+             )
+
+      refute has_element?(view, "#tab-resumen")
+    end
+
+    test "messages are tagged with their session, so a summary can highlight them", %{
+      conn: conn,
+      patient: patient,
+      summary: summary,
+      in_session: in_session,
+      outside: outside
+    } do
+      {:ok, view, _html} = live(conn, ~p"/dashboard/patients/#{patient.id}/journaling")
+      view |> element("#decrypt-chat-button") |> render_click()
+
+      assert has_element?(
+               view,
+               ~s(#journaling-message-#{in_session.id}[data-session="#{summary.id}"])
+             )
+
+      refute has_element?(view, ~s(#journaling-message-#{outside.id}[data-session]))
+
+      assert view
+             |> element("#session-summary-#{summary.id}")
+             |> render() =~ "phx-click"
+    end
+
+    test "summaries still show after arriving from another tab", %{
+      conn: conn,
+      patient: patient,
+      summary: summary
+    } do
+      {:ok, view, _html} = live(conn, ~p"/dashboard/patients/#{patient.id}")
+
+      render_patch(view, ~p"/dashboard/patients/#{patient.id}/journaling")
+
+      assert has_element?(view, "#journaling-summaries #session-summary-#{summary.id}")
+    end
+
+    test "Resumen no longer lists the session summaries", %{conn: conn, patient: patient} do
+      {:ok, view, _html} = live(conn, ~p"/dashboard/patients/#{patient.id}")
+
+      refute has_element?(view, "#tab-resumen #session-summaries")
     end
   end
 
@@ -306,12 +429,12 @@ defmodule AletheaWeb.DashboardPatientTabsTest do
       {:ok, msg} =
         Alethea.Clinical.save_message(patient, "hola probe", nil, "inbound", "spontaneous")
 
-      {:ok, view, _html} = live(conn, ~p"/dashboard/patients/#{patient.id}/conversacion")
+      {:ok, view, _html} = live(conn, ~p"/dashboard/patients/#{patient.id}/journaling")
       view |> element("#decrypt-chat-button") |> render_click()
-      assert has_element?(view, "#decrypted_messages-#{msg.id}", "hola probe")
+      assert has_element?(view, "#journaling-message-#{msg.id}", "hola probe")
 
       render_patch(view, ~p"/dashboard/patients/#{patient.id}/resumen")
-      render_patch(view, ~p"/dashboard/patients/#{patient.id}/conversacion")
+      render_patch(view, ~p"/dashboard/patients/#{patient.id}/journaling")
 
       assert has_element?(view, "#conversation-locked #decrypt-chat-button")
       refute has_element?(view, "#chat-history-panel")

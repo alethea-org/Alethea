@@ -428,10 +428,14 @@ defmodule AletheaWeb.DashboardLiveTest do
       assert has_element?(view, "#weekly-metric-crisis", "1")
       assert has_element?(view, "#weekly-metric-sessions", "5")
 
-      # 3. At least three session-snapshot timeline entries (counted by
-      # occurrences of the CSS class in the rendered HTML).
-      timeline_count = html |> String.split("pta-timeline__item") |> length() |> Kernel.-(1)
-      assert timeline_count >= 3
+      # 3. At least three journaling session summaries, in the Journaling tab.
+      journaling_html = render_patch(view, ~p"/dashboard/patients/p1/journaling")
+
+      summary_count =
+        journaling_html |> String.split(~s|id="session-summary-|) |> length() |> Kernel.-(1)
+
+      assert summary_count >= 3
+      render_patch(view, ~p"/dashboard/patients/p1")
 
       # 4. At least three emotion-trend bars rendered (each gets a unique
       # id="emotion-row-<key>" so we count the opening `id="emotion-row-`).
@@ -445,7 +449,7 @@ defmodule AletheaWeb.DashboardLiveTest do
       # in the Conversación tab.
       refute html =~ "CONTENIDO DESCIFRADO (MOCK)"
 
-      render_patch(view, ~p"/dashboard/patients/p1/conversacion")
+      render_patch(view, ~p"/dashboard/patients/p1/journaling")
       view |> element("#decrypt-chat-button") |> render_click()
 
       assert render(view) =~ "CONTENIDO DESCIFRADO (MOCK)"
@@ -478,13 +482,13 @@ defmodule AletheaWeb.DashboardLiveTest do
       {:ok, written} =
         Alethea.Clinical.save_message(patient, "mensaje escrito", nil, "inbound", "spontaneous")
 
-      {:ok, view, _html} = live(conn, ~p"/dashboard/patients/#{patient.id}/conversacion")
+      {:ok, view, _html} = live(conn, ~p"/dashboard/patients/#{patient.id}/journaling")
       view |> element("#decrypt-chat-button") |> render_click()
 
-      assert has_element?(view, "#decrypted_messages-#{voice.id}", "transcripción del audio")
-      assert has_element?(view, "#decrypted_messages-#{voice.id}-voice", "Nota de voz")
-      assert has_element?(view, "#decrypted_messages-#{written.id}", "mensaje escrito")
-      refute has_element?(view, "#decrypted_messages-#{written.id}-voice")
+      assert has_element?(view, "#journaling-message-#{voice.id}", "transcripción del audio")
+      assert has_element?(view, "#journaling-message-#{voice.id}-voice", "Nota de voz")
+      assert has_element?(view, "#journaling-message-#{written.id}", "mensaje escrito")
+      refute has_element?(view, "#journaling-message-#{written.id}-voice")
       assert view |> render() |> String.split("Nota de voz") |> length() == 2
     end
   end
@@ -1030,7 +1034,7 @@ defmodule AletheaWeb.DashboardLiveTest do
       conn: conn,
       patient: patient
     } do
-      {:ok, view, _html} = live(conn, ~p"/dashboard/patients/#{patient.id}/conversacion")
+      {:ok, view, _html} = live(conn, ~p"/dashboard/patients/#{patient.id}/journaling")
 
       assert has_element?(view, "#tg-status-#{patient.id}", "Sin conectar")
       assert has_element?(view, "#tg-btn-#{patient.id}", "Invitar")
@@ -1055,12 +1059,30 @@ defmodule AletheaWeb.DashboardLiveTest do
       refute has_element?(view, "#tg-btn-#{patient.id}", "Regenerar")
     end
 
+    test "Journaling shows 'Conectado' by the title and no Invitar button once bound", %{
+      conn: conn,
+      patient: patient,
+      foundation_pro: foundation_pro
+    } do
+      {:ok, _fp} =
+        FoundationPatient.create_patient(foundation_pro, %{
+          alias: patient.alias,
+          legacy_patient_id: patient.id,
+          telegram_chat_id_hash: String.duplicate("a", 64)
+        })
+
+      {:ok, view, _html} = live(conn, ~p"/dashboard/patients/#{patient.id}/journaling")
+
+      assert has_element?(view, "#journaling-head #tg-status-#{patient.id}", "Conectado")
+      refute has_element?(view, "#journaling-head-actions #tg-btn-#{patient.id}")
+    end
+
     test "R6 renders an inline invite panel with deep link, code and expiry", %{
       conn: conn,
       patient: patient,
       foundation_pro: foundation_pro
     } do
-      {:ok, view, _html} = live(conn, ~p"/dashboard/patients/#{patient.id}/conversacion")
+      {:ok, view, _html} = live(conn, ~p"/dashboard/patients/#{patient.id}/journaling")
 
       view |> element("#tg-btn-#{patient.id}") |> render_click()
 
@@ -1121,7 +1143,7 @@ defmodule AletheaWeb.DashboardLiveTest do
     end
 
     test "R6 dismisses the panel without revoking the invite", %{conn: conn, patient: patient} do
-      {:ok, view, _html} = live(conn, ~p"/dashboard/patients/#{patient.id}/conversacion")
+      {:ok, view, _html} = live(conn, ~p"/dashboard/patients/#{patient.id}/journaling")
 
       view |> element("#tg-btn-#{patient.id}") |> render_click()
       assert has_element?(view, "#telegram-invite-panel")
@@ -1160,7 +1182,7 @@ defmodule AletheaWeb.DashboardLiveTest do
       professional: professional
     } do
       bot_config_fixture()
-      {:ok, view, _html} = live(conn, ~p"/dashboard/patients/#{patient.id}/conversacion")
+      {:ok, view, _html} = live(conn, ~p"/dashboard/patients/#{patient.id}/journaling")
 
       view |> element("#tg-btn-#{patient.id}") |> render_click()
 
@@ -1185,7 +1207,7 @@ defmodule AletheaWeb.DashboardLiveTest do
     test "shows not-connected status and renders the mock invite panel without DB writes", %{
       conn: conn
     } do
-      {:ok, view, _html} = live(conn, ~p"/dashboard/patients/p1/conversacion")
+      {:ok, view, _html} = live(conn, ~p"/dashboard/patients/p1/journaling")
 
       # Mock statuses are always not-connected (non-UUID ids, no bridge)
       assert has_element?(view, "#tg-status-p1", "Sin conectar")
@@ -1206,7 +1228,7 @@ defmodule AletheaWeb.DashboardLiveTest do
     end
 
     test "renders the invite as an accessible inline disclosure and dismisses it", %{conn: conn} do
-      {:ok, view, _html} = live(conn, ~p"/dashboard/patients/p1/conversacion")
+      {:ok, view, _html} = live(conn, ~p"/dashboard/patients/p1/journaling")
 
       view |> element("#tg-btn-p1") |> render_click()
 
