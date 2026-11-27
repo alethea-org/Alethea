@@ -270,6 +270,85 @@ defmodule AletheaWeb.DashboardPatientTabsTest do
     end
   end
 
+  describe "verification regressions (patient-tabs L7)" do
+    test "leaving Conversación locks the decrypted chat again", %{conn: conn, patient: patient} do
+      {:ok, msg} =
+        Alethea.Clinical.save_message(patient, "hola probe", nil, "inbound", "spontaneous")
+
+      {:ok, view, _html} = live(conn, ~p"/dashboard/patients/#{patient.id}/conversacion")
+      view |> element("#decrypt-chat-button") |> render_click()
+      assert has_element?(view, "#decrypted_messages-#{msg.id}", "hola probe")
+
+      render_patch(view, ~p"/dashboard/patients/#{patient.id}/resumen")
+      render_patch(view, ~p"/dashboard/patients/#{patient.id}/conversacion")
+
+      assert has_element?(view, "#conversation-locked #decrypt-chat-button")
+      refute has_element?(view, "#chat-history-panel")
+    end
+
+    test "embedded children refuse another professional's patient", %{
+      conn: conn,
+      professional: me
+    } do
+      stranger = create_patient!(create_professional!())
+
+      for mod <- [
+            AletheaWeb.ClinicalNoteLive.Index,
+            AletheaWeb.SessionRecordingLive.Index,
+            AletheaWeb.TriggersLive.Index
+          ] do
+        result =
+          live_isolated(conn, mod,
+            session: %{"patient_id" => stranger.id, "professional_id" => me.id}
+          )
+
+        assert match?({:error, {kind, _}} when kind in [:redirect, :live_redirect], result)
+      end
+    end
+
+    test "embedded children without a professional redirect to /login", %{patient: patient} do
+      for mod <- [
+            AletheaWeb.ConsultationLive,
+            AletheaWeb.ClinicalNoteLive.Index,
+            AletheaWeb.SessionRecordingLive.Index,
+            AletheaWeb.TriggersLive.Index
+          ] do
+        assert {:error, {:redirect, %{to: "/login"}}} =
+                 live_isolated(build_conn(), mod, session: %{"patient_id" => patient.id})
+      end
+    end
+
+    test "a stranger's tab URL renders no embedded child", %{conn: conn, patient: patient} do
+      stranger = create_patient!(create_professional!())
+      {:ok, view, _html} = live(conn, ~p"/dashboard/patients/#{patient.id}")
+
+      render_patch(view, ~p"/dashboard/patients/#{stranger.id}/notas")
+
+      refute render(view) =~ stranger.alias
+      refute has_element?(view, "#embedded-notas-#{stranger.id}")
+    end
+
+    test "Configuración shows no key material", %{conn: conn, patient: patient} do
+      key = Alethea.Accounts.get_encryption_key_for_patient(patient.id)
+      {:ok, view, _html} = live(conn, ~p"/dashboard/patients/#{patient.id}/configuracion")
+      html = render(view)
+
+      refute html =~ Base.encode64(key.encrypted_key)
+      refute html =~ Base.encode16(key.encrypted_key, case: :lower)
+      assert has_element?(view, "#patient-vault-version", "Versión de clave #{key.version}")
+    end
+
+    test "patient settings events do nothing without a selected patient", %{conn: conn} do
+      {:ok, view, _html} = live(conn, ~p"/dashboard")
+
+      for event <- ~w(save_patient_alias archive_patient unarchive_patient) do
+        render_hook(view, event, %{"patient" => %{"alias" => "x"}})
+      end
+
+      assert Process.alive?(view.pid)
+    end
+  end
+
   defp register_and_log_in_professional(%{conn: conn}) do
     professional = create_professional!()
 

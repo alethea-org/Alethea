@@ -138,14 +138,27 @@ defmodule AletheaWeb.DashboardLive do
       tab not in @patient_tab_ids ->
         push_patch(socket, to: ~p"/dashboard/patients/#{patient.id}")
 
-      # Switching tabs on the same patient keeps everything already loaded
-      # (and the decrypted chat, if it was opened).
+      # Switching tabs on the same patient keeps everything already loaded.
+      # The decrypted chat is the exception: its stream items are dropped
+      # from server memory once sent, so leaving Conversación locks it
+      # again and coming back asks for a new (audited) decrypt.
       same_patient?(socket, patient) ->
-        assign(socket, :tab, tab)
+        socket
+        |> assign(:tab, tab)
+        |> lock_chat_unless(tab == "conversacion")
 
       true ->
         open_patient(socket, patient, id, tab)
     end
+  end
+
+  defp lock_chat_unless(socket, true), do: socket
+
+  defp lock_chat_unless(socket, false) do
+    socket
+    |> assign(:chat_decrypted, false)
+    |> assign(:chat_message_count, 0)
+    |> stream(:decrypted_messages, [], reset: true)
   end
 
   defp same_patient?(socket, patient) do
@@ -260,6 +273,14 @@ defmodule AletheaWeb.DashboardLive do
 
   def handle_event("switch_patient", %{"patient_id" => patient_id}, socket) do
     {:noreply, push_patch(socket, to: ~p"/dashboard/patients/#{patient_id}")}
+  end
+
+  # Patient settings act only on the already-authorized selected patient,
+  # and only on a real record (mock-mode patients are plain maps).
+  def handle_event(event, _params, %{assigns: %{selected_patient: patient}} = socket)
+      when event in ~w(save_patient_alias archive_patient unarchive_patient) and
+             not is_struct(patient, Accounts.Patient) do
+    {:noreply, socket}
   end
 
   def handle_event("save_patient_alias", %{"patient" => %{"alias" => new_alias}}, socket) do

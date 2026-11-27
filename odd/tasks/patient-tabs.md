@@ -19,13 +19,13 @@ Branch: `feat/patient-tabs` · Delivery: `ask-on-risk` · Runner: `mix test` / `
 
 | ID | Specs | Route | Status | Commit |
 |---|---|---|---|---|
-| T1 | S8, S9 (Mis pacientes card) | inline | done (GREEN: index_test 3 new) | |
-| T2 | S9 (Mi semana vs patient view, header) | inline | done (GREEN: tabs_test S9) | |
-| T3 | S1, S2 (tab bar, `:tab` param, Resumen) | inline | done (GREEN: tabs_test S1/S2) | |
-| T4 | S4, S5 (Conversación) | inline | done (GREEN: tabs_test S4) | |
-| T5 | S5, S6 (Configuración) | inline | done (GREEN: tabs_test S6) | |
-| T6 | S7 (Conductas objetivo) | inline | done (GREEN: tabs_test S7) | |
-| T7 | S3, S1 (embed Chat clínico, Notas, Sesiones, Triggers via `live_render`) | inline | done (GREEN: tabs_test embedded) | |
+| T1 | S8, S9 (Mis pacientes card) | inline | done (GREEN: index_test 3 new) | 33b6ac9 |
+| T2 | S9 (Mi semana vs patient view, header) | inline | done (GREEN: tabs_test S9) | 92b3240 |
+| T3 | S1, S2 (tab bar, `:tab` param, Resumen) | inline | done (GREEN: tabs_test S1/S2) | 92b3240 |
+| T4 | S4, S5 (Conversación) | inline | done (GREEN: tabs_test S4) | 92b3240 |
+| T5 | S5, S6 (Configuración) | inline | done (GREEN: tabs_test S6) | 92b3240 |
+| T6 | S7 (Conductas objetivo) | inline | done (GREEN: tabs_test S7) | 92b3240 |
+| T7 | S3, S1 (embed Chat clínico, Notas, Sesiones, Triggers via `live_render`) | inline | done (GREEN: tabs_test embedded) | 92b3240 |
 | T8 | S2 (old routes redirect + tests moved) | inline | pending | |
 
 Route evidence: no Writer trigger (units depend on the shared tab shell); parent works inline.
@@ -37,3 +37,4 @@ Route evidence: no Writer trigger (units depend on the shared tab shell); parent
 - **L3 (user):** "acepto todas" (Q8–Q12); "ok, probemos así y veo cómo queda" (Q13: separate screens).
 - **L4 (mapping):** search bug = `phx-change` input outside a `<form>` (`patient_search.ex:92`). Mis pacientes "Dashboard" button goes to `/dashboard?patient_id=` which `:index` ignores (`patient_live/index.ex:267`). `archive_patient/1` exists, unused; no alias update fn. Triggers (2070 lines) and Review (3502) too big to convert → `live_render` children; Review and MessageView stay routes.
 - **L5 (impl):** T1–T7 inline. `AletheaWeb.EmbeddedTab` runs the live_session on_mount chain for `live_render` children (children do not get router on_mount hooks); each child still authorizes the patient itself. Conversación: decrypt button always shown (mock/disconnected patients keep history access); invite block on top when not connected. Re-invite of an already connected patient: button stays disabled (existing behavior) — open question for the user. Old tests (30) moved to tab URLs by a delegated test-only writer (context backstop).
+- **L6 (verify):** `mix precommit` green: 3165 tests, 5 skipped. Risk: item 2 (EmbeddedTab auth chain for live_render children). Native assess: risk high, review_due true (high_risk). Independent verifier launched on 33b6ac9..92b3240. Native review deferred until the user's UI feedback settles the candidate. T8 narrowed: in-app links now point to tabs (MessageView back link, triggers card, New cancel → conductas); old standalone routes still serve (≈300 tests reach them) — full redirect pending.
