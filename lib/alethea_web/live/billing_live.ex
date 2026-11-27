@@ -168,16 +168,17 @@ defmodule AletheaWeb.BillingLive do
     """
   end
 
-  defp status_label(%{status: "trialing"}), do: "Período de prueba"
+  @doc "Spanish label for a subscription status (also shown in /settings)."
+  def status_label(%{status: "trialing"}), do: "Período de prueba"
 
-  defp status_label(%{status: "active", cancel_at_period_end: true}),
+  def status_label(%{status: "active", cancel_at_period_end: true}),
     do: "Activa (se cancela al final del período)"
 
-  defp status_label(%{status: "active"}), do: "Activa"
-  defp status_label(%{status: "past_due"}), do: "Pago pendiente"
-  defp status_label(%{status: "paused"}), do: "Pausada"
-  defp status_label(%{status: "canceled"}), do: "Cancelada"
-  defp status_label(_), do: "Sin suscripción"
+  def status_label(%{status: "active"}), do: "Activa"
+  def status_label(%{status: "past_due"}), do: "Pago pendiente"
+  def status_label(%{status: "paused"}), do: "Pausada"
+  def status_label(%{status: "canceled"}), do: "Cancelada"
+  def status_label(_), do: "Sin suscripción"
 
   defp period_label(%{status: "canceled"}), do: "Acceso hasta"
   defp period_label(%{cancel_at_period_end: true}), do: "Acceso hasta"

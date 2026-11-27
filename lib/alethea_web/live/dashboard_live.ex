@@ -62,13 +62,6 @@ defmodule AletheaWeb.DashboardLive do
       |> assign(:chat_message_count, 0)
       |> assign(:alias_form, nil)
       |> assign(:vault_info, nil)
-      |> assign(:bot_settings_open, false)
-      |> assign(:crisis_form, to_form(%{"crisis_message" => professional.crisis_message}))
-      |> assign(:welcome_form, to_form(%{"welcome_message" => professional.welcome_message}))
-      |> assign(
-        :professional_timezone_form,
-        to_form(%{"timezone" => professional.timezone || "Etc/UTC"})
-      )
       |> assign(:patient_timezone_form, nil)
       |> assign(:trigger_summary, nil)
 
@@ -382,116 +375,6 @@ defmodule AletheaWeb.DashboardLive do
     else
       {:error, _reason} ->
         {:noreply, put_flash(socket, :error, "Horario inválido: elegí un día y una hora.")}
-    end
-  end
-
-  # Socket-bound open state for the bot settings disclosure (#287): a
-  # native <details> collapses on every LiveView re-render, losing the
-  # open state right after saving a message.
-  def handle_event("toggle-bot-settings", _params, socket) do
-    {:noreply, assign(socket, :bot_settings_open, not socket.assigns.bot_settings_open)}
-  end
-
-  def handle_event("save_crisis_message", %{"crisis_message" => message}, socket) do
-    professional = socket.assigns.current_professional
-
-    case Accounts.update_professional(professional, %{crisis_message: message}) do
-      {:ok, updated_professional} ->
-        socket =
-          socket
-          |> put_flash(:info, "Mensaje de contención actualizado.")
-          |> assign(:current_professional, updated_professional)
-          # Rebuild the form from the persisted value (#287): the saved
-          # message must re-render in the textarea.
-          |> assign(
-            :crisis_form,
-            to_form(%{"crisis_message" => updated_professional.crisis_message})
-          )
-
-        {:noreply, socket}
-
-      {:error, _changeset} ->
-        {:noreply, put_flash(socket, :error, "Error al guardar el mensaje.")}
-    end
-  end
-
-  def handle_event("save_welcome_message", %{"welcome_message" => message}, socket) do
-    professional = socket.assigns.current_professional
-
-    case Accounts.update_professional(professional, %{welcome_message: message}) do
-      {:ok, updated_professional} ->
-        socket =
-          socket
-          |> put_flash(:info, "Mensaje de bienvenida actualizado.")
-          |> assign(:current_professional, updated_professional)
-          # Rebuild the form from the persisted value (#287): the saved
-          # message must re-render in the textarea.
-          |> assign(
-            :welcome_form,
-            to_form(%{"welcome_message" => updated_professional.welcome_message})
-          )
-
-        {:noreply, socket}
-
-      {:error, _changeset} ->
-        {:noreply, put_flash(socket, :error, "Error al guardar el mensaje.")}
-    end
-  end
-
-  def handle_event("save_professional_timezone", params, socket) do
-    timezone = params["timezone"] || get_in(params, ["professional", "timezone"]) || ""
-    professional = socket.assigns.current_professional
-
-    if socket.assigns.use_mock_data do
-      if Alethea.Accounts.Timezone.valid?(timezone) do
-        updated_professional = %{professional | timezone: timezone}
-
-        socket =
-          socket
-          |> put_flash(:info, "Zona horaria del profesional actualizada.")
-          |> assign(:current_professional, updated_professional)
-          |> assign(
-            :professional_timezone_form,
-            to_form(%{"timezone" => updated_professional.timezone})
-          )
-
-        {:noreply, socket}
-      else
-        socket =
-          socket
-          |> put_flash(:error, "Zona horaria inválida.")
-          |> assign(
-            :professional_timezone_form,
-            to_form(%{"timezone" => professional.timezone || "Etc/UTC"})
-          )
-
-        {:noreply, socket}
-      end
-    else
-      case Accounts.update_professional(professional, %{timezone: timezone}) do
-        {:ok, updated_professional} ->
-          socket =
-            socket
-            |> put_flash(:info, "Zona horaria del profesional actualizada.")
-            |> assign(:current_professional, updated_professional)
-            |> assign(
-              :professional_timezone_form,
-              to_form(%{"timezone" => updated_professional.timezone})
-            )
-
-          {:noreply, socket}
-
-        {:error, _changeset} ->
-          socket =
-            socket
-            |> put_flash(:error, "Zona horaria inválida.")
-            |> assign(
-              :professional_timezone_form,
-              to_form(%{"timezone" => professional.timezone || "Etc/UTC"})
-            )
-
-          {:noreply, socket}
-      end
     end
   end
 

@@ -3992,3 +3992,9 @@ button.phx-submit-loading::after,
 
 /* My week header with no title: the bell sits alone on the right. */
 .ptd-head--bare { justify-content: flex-end; margin-bottom: var(--spacing-sm); }
+
+.ptx-textarea { height: auto; min-height: 104px; width: 100%; max-width: 560px; padding: 10px var(--spacing-sm); line-height: 1.5; resize: vertical; }
+.ptx-row__controls--stack .field { width: 100%; max-width: 560px; }
+.ptx-row__controls--stack .field { margin: 0; }
+a.ptx-button { text-decoration: none; }
+#account-plan .ptx-row__controls { align-items: center; }

@@ -370,25 +370,6 @@ defmodule AletheaWeb.DashboardLiveTest do
     end
   end
 
-  describe "Welcome message" do
-    setup do
-      Application.put_env(:alethea, :use_mock_data, true)
-      on_exit(fn -> Application.put_env(:alethea, :use_mock_data, false) end)
-      :ok
-    end
-
-    test "saves a custom welcome message", %{conn: conn} do
-      {:ok, view, _html} = live(conn, ~p"/dashboard")
-
-      view
-      |> form("#welcome-message-form", %{welcome_message: "¡Hola! Bienvenido a tu espacio."})
-      |> render_submit()
-
-      assert render(view) =~ "Mensaje de bienvenida actualizado."
-      assert render(view) =~ "¡Hola! Bienvenido a tu espacio."
-    end
-  end
-
   # Acceptance criteria for issue #160 — demo must look populated under
   # `use_mock_data: true` without external services.
   describe "Mock mode demo acceptance (#160)" do
@@ -1303,31 +1284,6 @@ defmodule AletheaWeb.DashboardLiveTest do
       assert has_element?(view, ".ptc-week div.ptc-day:nth-of-type(3) a.ptc-slot", "Lucca")
       refute has_element?(view, ".ptc-week div.ptc-day:nth-of-type(1) a.ptc-slot", "Lucca")
     end
-
-    test "keeps bot settings open with feedback after saving messages", %{conn: conn} do
-      {:ok, view, _html} = live(conn, ~p"/dashboard")
-
-      view |> element("#bot-settings-summary") |> render_click()
-
-      assert has_element?(view, "#bot-settings[open]")
-
-      view
-      |> form("#welcome-message-form", %{welcome_message: "¡Hola %{name}! Este es tu espacio."})
-      |> render_submit()
-
-      assert render(view) =~ "Mensaje de bienvenida actualizado."
-      assert has_element?(view, "#bot-settings[open]")
-
-      view
-      |> form("#crisis-message-form", %{crisis_message: "Estoy acá, no estás solo."})
-      |> render_submit()
-
-      assert render(view) =~ "Mensaje de contención actualizado."
-      assert has_element?(view, "#bot-settings[open]")
-
-      # The persisted message re-renders in the textarea.
-      assert has_element?(view, "#crisis-message-form textarea", "Estoy acá, no estás solo.")
-    end
   end
 
   describe "timezone management (Issue #439, S1, S3, S5)" do
@@ -1337,36 +1293,6 @@ defmodule AletheaWeb.DashboardLiveTest do
 
       patient = legacy_patient_fixture(professional, %{alias: "Paciente Zona Horaria"})
       %{patient: patient}
-    end
-
-    test "professional timezone form persists valid IANA timezone", %{
-      conn: conn,
-      professional: professional
-    } do
-      {:ok, view, _html} = live(conn, ~p"/dashboard")
-
-      view
-      |> form("#professional-timezone-form", %{timezone: "America/Argentina/Buenos_Aires"})
-      |> render_submit()
-
-      assert render(view) =~ "Zona horaria del profesional actualizada."
-
-      assert Accounts.get_professional!(professional.id).timezone ==
-               "America/Argentina/Buenos_Aires"
-    end
-
-    test "professional timezone form rejects invalid timezone and preserves persisted value", %{
-      conn: conn,
-      professional: professional
-    } do
-      {:ok, view, _html} = live(conn, ~p"/dashboard")
-
-      view
-      |> form("#professional-timezone-form", %{timezone: "Invalid/Zone"})
-      |> render_submit()
-
-      assert render(view) =~ "Zona horaria inválida."
-      assert Accounts.get_professional!(professional.id).timezone == "Etc/UTC"
     end
 
     test "patient timezone form persists valid IANA timezone in real mode", %{
@@ -1430,20 +1356,12 @@ defmodule AletheaWeb.DashboardLiveTest do
       assert Accounts.get_patient!(other_patient.id).timezone == "Etc/UTC"
     end
 
-    test "mock mode updates patient and professional timezone in memory without DB write", %{
+    test "mock mode updates the patient timezone in memory without DB write", %{
       conn: conn
     } do
       Application.put_env(:alethea, :use_mock_data, true)
 
-      {:ok, view, _html} = live(conn, ~p"/dashboard")
-
-      view
-      |> form("#professional-timezone-form", %{timezone: "America/Bogota"})
-      |> render_submit()
-
-      assert render(view) =~ "Zona horaria del profesional actualizada."
-
-      render_patch(view, ~p"/dashboard/patients/p1/configuracion")
+      {:ok, view, _html} = live(conn, ~p"/dashboard/patients/p1/configuracion")
 
       view
       |> form("#patient-timezone-form", %{timezone: "America/Lima"})
