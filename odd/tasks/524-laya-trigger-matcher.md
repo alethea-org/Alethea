@@ -1,0 +1,41 @@
+# 524 — Laya fine-tuned as local Trigger reactivo matcher
+
+Objective: replace Jev (TypeSafe, external) with a fine-tuned Laya served as an own sidecar, if it matches Jev on the eval set.
+Branch: `feat/524-laya-trigger-matcher` (base `origin/main` 5705e1b). Delivery: ask-on-risk. Runner: `mix test`; Python sidecar tests with pytest inside `services/`.
+
+## Specs
+
+- S1 (issue #524, verbatim): "Dataset de entrenamiento sintético con tripletas (mensaje del paciente, condición del trigger, sí/no) en español rioplatense: coincidencias claras, casi-coincidencias, mensajes con varios triggers y mensajes sin relación. **Nunca con mensajes de pacientes reales.** El set de evaluación existente (`test/support/trigger_matcher_eval_set.ex`, #449) queda como conjunto de prueba y no se usa para entrenar."
+- S2: "Ampliar el set de evaluación a unos 200 casos etiquetados a mano, con condiciones escritas como las escribiría un profesional."
+- S3: "Ajuste fino del checkpoint multilingüe de Laya (`laya-train`), con calibración del umbral global." First verify `laya-train` runs on this Mac (MPS/CPU); if it needs CUDA, stop and report the blocker with evidence.
+- S4: "Comparación Laya ajustado vs Jev sobre el mismo set: precision/recall por umbral, latencia y calibración. Si Laya no alcanza a Jev, se cierra la issue con los números y se mantiene Jev."
+- S5: "Adapter `Alethea.AI.TriggerMatcher.Laya` que implementa el mismo `@callback match/2` (`trigger_matcher_behaviour.ex:20`), servido como sidecar propio (mismo patrón que `services/emotion_sidecar`) y seleccionable desde `runtime.exs` sin API key externa."
+- S6: "Tener en cuenta #493 (contexto conversacional reciente): el formato de entrada del adapter no debe impedir sumar ese contexto después."
+- S7: Acceptance criteria (verbatim):
+  - "El dataset sintético de entrenamiento, el set de evaluación ampliado y el script de entrenamiento y evaluación quedan en el repo."
+  - "Ningún mensaje de paciente real se usa para entrenar ni evaluar."
+  - "Hay un resultado escrito con precision/recall por umbral, latencia y calibración de Laya ajustado vs Jev, y la decisión queda registrada en esta issue."
+  - "Si se elige Laya: `Alethea.AI.TriggerMatcher.Laya` implementa `match/2`, corre en infraestructura propia y ningún texto del paciente sale a terceros."
+  - "`runtime.exs` permite elegir Laya sin `TYPESAFE_API_KEY`; Jev y Disabled siguen funcionando."
+  - "Tests del adapter (respuesta válida, error y timeout del sidecar → la respuesta al paciente sale igual, sin trigger) y regresión del set de evaluación contra el umbral elegido."
+- S8 (shared-service constraint, from #527): the sidecar must be generic enough to host a second decision task later (speaker roles, #527): task/checkpoint selected per request or per route, not hardcoded to triggers only.
+
+## Tasks
+
+| ID | Specs | Route | Status | Commit |
+|----|-------|-------|--------|--------|
+| T1 | S3 | delegated (parallel with #527) | done (MPS verified, L2) | no code |
+| T2 | S1, S2 | delegated | done | 6cb43f1 |
+| T3 | S3, S4, S7 | delegated | done (Jev unmeasured) | 6cb43f1 |
+| T4 | S5, S6, S7, S8 | delegated | done | fadf39f, 3c55556 |
+
+Route evidence: Writer trigger (a) — runs in parallel with `feat/527-laya-speaker-roles`, disjoint worktree.
+Posting the result/decision on issue #524 is a publish action: draft it in `docs/`, parent asks the user before posting.
+
+## Log
+
+- L1 (2026-11-27, user): "podemos hacer las issues de laya y finetunearlas?" → "sí. Y en otro worktree hacé 527, así los hacemos en simultáneo"
+- L2 (T1): Laya is `NandhaKishorM/laya` on GitHub (the issue's `convaiinnovations` is the Hugging Face org), PyPI `laya==0.5.6`. `laya-train` and `laya-serve` are real console scripts (`pyproject.toml` `[project.scripts]`). Installed in a Python 3.12 venv outside the repo; torch 2.15.0, `torch.backends.mps.is_available() == True` on the M3/16 GB. Tiny run (40 rows, 2 epochs, MPS) finished in 75 s. Verdict: fine-tuning runs here, T2-T4 proceed. `laya-train` CSV mode only builds one choice question, so per-row conditions go through its JSONL format (`{state, questions, expected}`), converted from the committed CSV by `train_trigger.py`.
+- L3 (T2): training CSV = 2,412 synthetic pairs over 18 topics (`build_trigger_dataset.py`, deterministic, seed 0); related-topic pairs never used as negatives to keep labels clean. Extended eval set = 209 hand-labeled cases / 326 pairs (incl. the 9 #449 cases), 8 held-out topics. Overlap check enforced and tested.
+- L4 (T3): full run 3 epochs, 345 updates, ~20 min on MPS. Threshold chosen on validation (precision ≥ 0.90) = 0.55. Eval at 0.55: pair P 0.785 / R 0.877, selection 0.857 (zero-shot 0.608), held-out topics selection 0.82, ECE 0.097 (zero-shot 0.223), latency p50 39 ms MPS / 63 ms CPU. Jev unmeasurable: no `TYPESAFE_API_KEY`, no Jev P/R recorded in repo docs. Written to `docs/laya/524-results.md` (not posted). T4 proceeds because Jev cannot be measured.
+- L5 (T4): adapter RED observed (7/7 failing, module undefined) then GREEN; runtime RED (4 Laya tests failing, 3 previous-behavior tests passing) then GREEN. `TRIGGER_MATCHER_PROVIDER=laya|jev` (default jev) keeps `TRIGGER_MATCHER_ENABLED` semantics. Live eval regression against a local CPU sidecar passed. Existing sentiment regression (`telegram_message_worker_reactive_triggers_test.exs:104`) covers the matcher slot for any adapter. `.env.example` could not be edited (read/write denied by a permission rule) — LAYA_* vars documented in the sidecar README and trigger docs instead.
