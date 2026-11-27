@@ -67,6 +67,15 @@ defmodule Alethea.AI.TriggerMatcher.LayaRuntimeConfigTest do
       end
     end
 
+    test "an unknown provider fails boot even while the matcher is disabled" do
+      assert_raise RuntimeError, ~r/TRIGGER_MATCHER_PROVIDER must be exactly jev or laya/, fn ->
+        prod_config(%{
+          "TRIGGER_MATCHER_ENABLED" => "false",
+          "TRIGGER_MATCHER_PROVIDER" => "bogus"
+        })
+      end
+    end
+
     test "an unknown provider is rejected" do
       assert_raise RuntimeError, ~r/TRIGGER_MATCHER_PROVIDER must be exactly jev or laya/, fn ->
         prod_config(Map.put(@laya, "TRIGGER_MATCHER_PROVIDER", "gpt"))

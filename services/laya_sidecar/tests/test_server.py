@@ -134,6 +134,25 @@ class FailureTest(unittest.TestCase):
         finally:
             server.close()
 
+    def test_predictor_error_never_echoes_patient_text(self):
+        secret = "Mi vieja me pegó ayer, llamame al 11 5555 5555"
+        server = RunningServer(FakePredictor(error=RuntimeError(secret)))
+        try:
+            request = urllib.request.Request(
+                server.base_url + "/v1/tasks/trigger_match",
+                data=json.dumps(dict(BODY, message=secret)).encode("utf-8"),
+                headers={"Content-Type": "application/json"},
+            )
+            with self.assertRaises(urllib.error.HTTPError) as raised:
+                urllib.request.urlopen(request, timeout=5)
+            raw = raised.exception.read().decode("utf-8")
+            raised.exception.close()
+            self.assertEqual(raised.exception.code, 503)
+            self.assertNotIn(secret, raw)
+            self.assertNotIn("5555", raw)
+        finally:
+            server.close()
+
     def test_load_failure_reports_unavailable_and_calls_hook(self):
         failures = []
         server = RunningServer(RuntimeError("no weights"), on_load_failure=lambda: failures.append(1))
@@ -179,6 +198,11 @@ class AuthAndConfigTest(unittest.TestCase):
             resolve_auth_token({})
         self.assertIsNone(resolve_auth_token({"SIDECAR_AUTH_DISABLED": "true"}))
         self.assertEqual(resolve_auth_token({"SIDECAR_AUTH_TOKEN": " t "}), "t")
+
+    def test_auth_token_missing_blank_or_loosely_disabled_raises(self):
+        for environ in ({}, {"SIDECAR_AUTH_TOKEN": "   "}, {"SIDECAR_AUTH_DISABLED": "1"}):
+            with self.assertRaises(SystemExit, msg=environ):
+                resolve_auth_token(environ)
 
     def test_checkpoint_per_task_from_environment(self):
         self.assertEqual(resolve_task_checkpoints({"LAYA_TRIGGER_MATCH_CHECKPOINT": "/m/t"}), {"trigger_match": "/m/t"})
