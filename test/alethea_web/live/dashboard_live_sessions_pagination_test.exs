@@ -93,11 +93,14 @@ defmodule AletheaWeb.DashboardLiveSessionsPaginationTest do
       html = render(view)
 
       assert html =~ "Semana estable."
-      assert html =~ "Sesión número 1."
 
       after_load = audit_counts(patient)
       assert after_load.kek_load - before.kek_load == 1
       assert after_load.summary_decrypt - before.summary_decrypt == 1
+
+      # The session summaries render in the Journaling tab (patient-tabs L10).
+      assert render_patch(view, ~p"/dashboard/patients/#{patient.id}/journaling") =~
+               "Sesión número 1."
     end
   end
 

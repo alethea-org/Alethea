@@ -158,8 +158,11 @@ defmodule AletheaWeb.DashboardLive do
   # another tab has to send the first page again.
   defp reload_summaries_if(socket, false, _patient), do: socket
 
-  defp reload_summaries_if(socket, true, patient),
-    do: load_first_session_summaries_page(socket, patient, socket.assigns.use_mock_data)
+  defp reload_summaries_if(socket, true, patient) do
+    use_mock? = socket.assigns.use_mock_data
+    summary_dek = if use_mock?, do: nil, else: Alethea.Clinical.summary_reading_dek(patient.id)
+    load_first_session_summaries_page(socket, patient, use_mock?, summary_dek)
+  end
 
   defp lock_chat_unless(socket, true), do: socket
 
