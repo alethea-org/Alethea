@@ -79,6 +79,35 @@ services:
       retries: 5
       start_period: 240s
 
+  # Laya sidecar (#524): local reactive-trigger matching. Opt-in
+  # (`docker compose --profile laya up`) because it needs the fine-tuned
+  # checkpoint, which is not committed: build it as described in
+  # services/laya_sidecar/README.md and point LAYA_CHECKPOINT_DIR at it.
+  laya-sidecar:
+    profiles: ["laya"]
+    build:
+      context: ./services/laya_sidecar
+    environment:
+      # Local only: the deployed sidecar refuses to start without a token.
+      - SIDECAR_AUTH_DISABLED=true
+      - LAYA_TRIGGER_MATCH_CHECKPOINT=/models/trigger_match
+    volumes:
+      - ${LAYA_CHECKPOINT_DIR:-./tmp/laya/checkpoint}:/models/trigger_match:ro
+      - laya_model_cache:/home/sidecar/.cache/huggingface
+    healthcheck:
+      test:
+        - "CMD"
+        - "python"
+        - "-c"
+        - >-
+          import urllib.request;
+          urllib.request.urlopen(
+          'http://127.0.0.1:8090/health/ready', timeout=2)
+      interval: 30s
+      timeout: 5s
+      retries: 5
+      start_period: 120s
+
   # Database
   db:
     image: pgvector/pgvector:pg16
@@ -111,3 +140,4 @@ volumes:
   postgres_data:
   phoenix_assets:
   emotion_model_cache:
+  laya_model_cache:
