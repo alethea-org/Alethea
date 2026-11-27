@@ -235,11 +235,42 @@ defmodule AletheaWeb.DashboardPatientTabsTest do
       _ = patient
     end
 
-    test "the patient view hides the week and links back to it", %{conn: conn, patient: patient} do
+    test "the week stays on top of the patient view, with the patient highlighted", %{
+      conn: conn,
+      patient: patient
+    } do
+      {:ok, _} =
+        Alethea.Accounts.update_patient_session_schedule(patient, 2, ~T[10:00:00])
+
       {:ok, view, _html} = live(conn, ~p"/dashboard/patients/#{patient.id}")
 
-      refute has_element?(view, "#my-week-agenda")
-      assert has_element?(view, ~s(a#back-to-week[href="/dashboard"]))
+      assert has_element?(view, "#my-week-agenda")
+      assert has_element?(view, "#patient-view")
+
+      assert has_element?(
+               view,
+               ~s(#my-week-agenda a.ptc-slot--on[href="/dashboard/patients/#{patient.id}"])
+             )
+
+      refute has_element?(view, "#bot-settings")
+    end
+
+    test "a slot in the week opens that patient below it", %{
+      conn: conn,
+      professional: professional,
+      patient: patient
+    } do
+      other = create_patient!(professional)
+      {:ok, _} = Alethea.Accounts.update_patient_session_schedule(other, 3, ~T[15:00:00])
+      {:ok, view, _html} = live(conn, ~p"/dashboard/patients/#{patient.id}")
+
+      view
+      |> element(~s(#my-week-agenda a[href="/dashboard/patients/#{other.id}"]))
+      |> render_click()
+
+      assert_patch(view, ~p"/dashboard/patients/#{other.id}")
+      assert view |> element("#patient-header h1") |> render() =~ other.alias
+      assert has_element?(view, "#my-week-agenda")
     end
 
     test "the switcher jumps to another patient", %{

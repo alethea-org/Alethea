@@ -13,14 +13,14 @@ Branch: `feat/patient-tabs` · Delivery: `ask-on-risk` · Runner: `mix test` / `
 - **S6 — Configuración.** "configuración que ahí pondríamos la vista en la que se configuran las cosas del paciente, por ejemplo el horario de su consulta, su key de encriptación, y lo que sea que se te ocurra". Contents (Q10): session day/time, timezone, alias, Telegram status + re-invite, vault status (never key material, Q9), archive patient. No cryptographic deletion.
 - **S7 — Conductas objetivo tab.** List of target behaviors (moved out of Resumen) with the "Nueva conducta objetivo" button inside (Q4).
 - **S8 — Patient search works.** "no funciona el buscador del dashboard. Tiene que funcionar si buscás al paciente."
-- **S9 — Three screens (Q12, Q13).** "Mis pacientes" = directory: grid wrapping in rows, search + filters, urgent first; card fully clickable to Resumen, no "Consulta clínica" button (Q7). "Dashboard" = my week: needs-attention + week agenda, no 30-card grid. Patient view = only that patient, "← Mi semana" link and an "Ir a otro…" patient switcher in the header.
+- **S9 — Directory, and the week above the patient (Q12; Q13 revised in L8).** "Mis pacientes" = directory: grid wrapping in rows, search + filters, urgent first; card fully clickable to Resumen, no "Consulta clínica" button (Q7). "Dashboard" = my week: needs-attention + week agenda, no 30-card grid. "prefiero que la parte de mi semana esté encima del dashboard del paciente, que sea la misma vista, entonces el profesional puede cambiar fácil de paciente": the week stays on top when a patient is open, the selected slot is highlighted, the patient view (name, switcher, tabs) sits below; bot settings only with no patient open.
 
 ## Tasks
 
 | ID | Specs | Route | Status | Commit |
 |---|---|---|---|---|
 | T1 | S8, S9 (Mis pacientes card) | inline | done (GREEN: index_test 3 new) | 33b6ac9 |
-| T2 | S9 (Mi semana vs patient view, header) | inline | done (GREEN: tabs_test S9) | 92b3240 |
+| T2 | S9 (Mi semana vs patient view, header) | inline | done (GREEN: tabs_test S9, L8 revision) | 92b3240, next |
 | T3 | S1, S2 (tab bar, `:tab` param, Resumen) | inline | done (GREEN: tabs_test S1/S2) | 92b3240 |
 | T4 | S4, S5 (Conversación) | inline | done (GREEN: tabs_test S4) | 92b3240 |
 | T5 | S5, S6 (Configuración) | inline | done (GREEN: tabs_test S6) | 92b3240 |
@@ -39,3 +39,4 @@ Route evidence: no Writer trigger (units depend on the shared tab shell); parent
 - **L5 (impl):** T1–T7 inline. `AletheaWeb.EmbeddedTab` runs the live_session on_mount chain for `live_render` children (children do not get router on_mount hooks); each child still authorizes the patient itself. Conversación: decrypt button always shown (mock/disconnected patients keep history access); invite block on top when not connected. Re-invite of an already connected patient: button stays disabled (existing behavior) — open question for the user. Old tests (30) moved to tab URLs by a delegated test-only writer (context backstop).
 - **L6 (verify):** `mix precommit` green: 3165 tests, 5 skipped. Risk: item 2 (EmbeddedTab auth chain for live_render children). Native assess: risk high, review_due true (high_risk). Independent verifier launched on 33b6ac9..92b3240. Native review deferred until the user's UI feedback settles the candidate. T8 narrowed: in-app links now point to tabs (MessageView back link, triggers card, New cancel → conductas); old standalone routes still serve (≈300 tests reach them) — full redirect pending.
 - **L7 (verifier):** security of embedded children confirmed (signed child session, hooks redirect before render, children re-authorize patient). Blocker 1 (decrypted chat blank after tab round trip) fixed in a4e90b3 with regression tests; settings events guarded. Blocker 2 = T8 (old URLs still standalone) — pending user decision on scope. Notes: extra KEK_ACCESS audit row per embedded tab open; re-invite of a connected patient still disabled (open question). `mix precommit`: 3171 passed, 5 skipped.
+- **L8 (2026-11-27, user):** "prefiero que la parte de mi semana esté encima del dashboard del paciente, que sea la misma vista, entonces el profesional puede cambiar fácil de paciente" → S9 rewritten, T2 reopened; "← Mi semana" link removed.

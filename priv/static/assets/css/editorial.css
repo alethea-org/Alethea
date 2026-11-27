@@ -3711,3 +3711,8 @@ button.phx-submit-loading::after,
 .ptp-tab:hover { color: var(--colors-ink); }
 .ptp-tab--on { color: var(--colors-ink); font-weight: 600; border-bottom-color: var(--colors-ink); }
 .pta-chatlog--full { max-height: 70vh; min-height: 320px; }
+.ptp-view {
+  margin-top: var(--spacing-lg);
+  padding-top: var(--spacing-lg);
+  border-top: 1px solid var(--colors-hairline);
+}
