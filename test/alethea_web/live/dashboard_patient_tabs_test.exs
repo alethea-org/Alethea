@@ -361,6 +361,17 @@ defmodule AletheaWeb.DashboardPatientTabsTest do
   end
 
   describe "my week vs patient view (S9)" do
+    test "the professional's name is not repeated above the week", %{
+      conn: conn,
+      professional: professional
+    } do
+      {:ok, view, _html} = live(conn, ~p"/dashboard")
+
+      refute has_element?(view, ".ptd-head h1")
+      refute has_element?(view, ".ptd-head", professional.full_name)
+      assert has_element?(view, ".ptd-head .notif .notif__bell")
+    end
+
     test "the dashboard shows the week, not a patient grid", %{conn: conn, patient: patient} do
       {:ok, view, _html} = live(conn, ~p"/dashboard")
 

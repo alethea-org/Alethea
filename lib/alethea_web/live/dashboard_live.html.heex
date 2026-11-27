@@ -18,14 +18,9 @@
      nothing.
 ═══════════════════════════════════════════════════════════════ --%>
 <div class="pt ptd-wrap">
-  <%!-- ── Header ── --%>
-  <div class="ptd-head">
-    <div>
-      <p class="pt-eyebrow">Centro de Control</p>
-
-      <h1 class="pt-h1">{@current_professional.full_name || "Profesional Clínico"}</h1>
-    </div>
-
+  <%!-- ── Header — only the notification bell; the professional's name
+       already lives in the app chrome. ── --%>
+  <div class="ptd-head ptd-head--bare">
     <div class="page-head__actions">
       <.live_component
         module={NotificationCenter}

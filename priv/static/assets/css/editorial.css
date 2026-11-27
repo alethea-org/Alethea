@@ -3989,3 +3989,6 @@ button.phx-submit-loading::after,
   gap: var(--spacing-xs);
   margin-top: var(--spacing-lg);
 }
+
+/* My week header with no title: the bell sits alone on the right. */
+.ptd-head--bare { justify-content: flex-end; margin-bottom: var(--spacing-sm); }
