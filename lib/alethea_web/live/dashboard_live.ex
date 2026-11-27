@@ -147,6 +147,7 @@ defmodule AletheaWeb.DashboardLive do
         |> assign(:tab, tab)
         |> lock_chat_unless(tab == "journaling")
         |> reload_summaries_if(tab == "journaling", patient)
+        |> refresh_trigger_summary_if(tab == "triggers", patient)
 
       true ->
         open_patient(socket, patient, id, tab)
@@ -163,6 +164,13 @@ defmodule AletheaWeb.DashboardLive do
     summary_dek = if use_mock?, do: nil, else: Alethea.Clinical.summary_reading_dek(patient.id)
     load_first_session_summaries_page(socket, patient, use_mock?, summary_dek)
   end
+
+  # The trigger metrics sit on top of the Triggers tab, whose own page
+  # can change them, so entering the tab recounts.
+  defp refresh_trigger_summary_if(socket, false, _patient), do: socket
+
+  defp refresh_trigger_summary_if(socket, true, patient),
+    do: assign(socket, :trigger_summary, trigger_summary_for(socket, patient))
 
   defp lock_chat_unless(socket, true), do: socket
 
@@ -1026,15 +1034,7 @@ defmodule AletheaWeb.DashboardLive do
         Alethea.Clinical.list_daily_emotion_scores(patient.id, seven_days_ago)
       end
 
-    trigger_summary =
-      if use_mock? or not valid_uuid?(patient.id) do
-        default_trigger_summary()
-      else
-        case Triggers.get_trigger_summary(socket.assigns.current_professional, patient.id) do
-          {:ok, summary} -> summary
-          _ -> default_trigger_summary()
-        end
-      end
+    trigger_summary = trigger_summary_for(socket, patient)
 
     socket
     |> assign(:selected_patient, patient)
@@ -1064,6 +1064,17 @@ defmodule AletheaWeb.DashboardLive do
     case ClinicalRecord.list_target_behaviors(socket.assigns.current_professional, patient.id) do
       {:ok, target_behaviors} -> target_behaviors
       {:error, _reason} -> []
+    end
+  end
+
+  defp trigger_summary_for(socket, patient) do
+    if socket.assigns.use_mock_data or not valid_uuid?(patient.id) do
+      default_trigger_summary()
+    else
+      case Triggers.get_trigger_summary(socket.assigns.current_professional, patient.id) do
+        {:ok, summary} -> summary
+        _ -> default_trigger_summary()
+      end
     end
   end
 
