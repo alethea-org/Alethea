@@ -36,10 +36,10 @@ def rows_by_message(csv_path):
     return grouped
 
 
-def to_jsonl_rows(grouped):
+def to_jsonl_rows(grouped, template=None):
     rows = []
     for message, labeled in grouped.items():
-        questions = {"c%d" % i: trigger_question(cond) for i, (cond, _) in enumerate(labeled)}
+        questions = {"c%d" % i: trigger_question(cond, template) for i, (cond, _) in enumerate(labeled)}
         expected = {"c%d" % i: label for i, (_, label) in enumerate(labeled)}
         rows.append({"state": trigger_state(message), "questions": questions, "expected": expected})
     return rows
@@ -74,6 +74,10 @@ def main(argv=None):
     parser.add_argument("--val-fraction", type=float, default=0.15)
     parser.add_argument("--seed", type=int, default=0)
     parser.add_argument("--laya-train", default="laya-train", help="Path to the laya-train executable.")
+    parser.add_argument("--encoder-lr", type=float, help="laya-train --encoder-lr (its default when omitted).")
+    parser.add_argument("--head-lr", type=float, help="laya-train --head-lr (its default when omitted).")
+    parser.add_argument("--label-smoothing", type=float, help="laya-train --label-smoothing.")
+    parser.add_argument("--prompt", help="Instruction template with {condition}; default tasks.TRIGGER_INSTRUCTIONS.")
     parser.add_argument("--prepare-only", action="store_true", help="Write the JSONL splits and stop.")
     args = parser.parse_args(argv)
 
@@ -81,8 +85,8 @@ def main(argv=None):
     work.mkdir(parents=True, exist_ok=True)
     train, val = split(rows_by_message(args.data), args.val_fraction, args.seed)
     train_path, val_path = work / "train.jsonl", work / "val.jsonl"
-    write_jsonl(to_jsonl_rows(train), train_path)
-    write_jsonl(to_jsonl_rows(val), val_path)
+    write_jsonl(to_jsonl_rows(train, args.prompt), train_path)
+    write_jsonl(to_jsonl_rows(val, args.prompt), val_path)
     print("train messages %d, validation messages %d -> %s" % (len(train), len(val), work))
     if args.prepare_only:
         return 0
@@ -93,6 +97,10 @@ def main(argv=None):
         "--micro-batch", str(args.micro_batch), "--grad-accum", str(args.grad_accum),
         "--loss", args.loss, "--device", args.device, "--seed", str(args.seed),
     ]
+    for flag, value in (("--encoder-lr", args.encoder_lr), ("--head-lr", args.head_lr),
+                        ("--label-smoothing", args.label_smoothing)):
+        if value is not None:
+            command += [flag, str(value)]
     print(" ".join(command), flush=True)
     return subprocess.call(command)
 

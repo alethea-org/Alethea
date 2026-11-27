@@ -502,9 +502,257 @@ RELATED = {
     ]
 }
 
+# ---------------------------------------------------------------------------------- round 2
+# Round 2 (#524, T5): slang/paraphrase positives and hard near misses for every topic
+# (negation, the same topic without the condition, someone else living it, past and
+# resolved), plus training-only topics so the model sees more kinds of conditions.
+# Designed from the hard validation set's categories only; written for this file.
+
+EXTRA_POSITIVE = {
+    "madre": ["Con mi vieja estamos peleadísimas, no me atiende el teléfono.",
+              "Mi mamá me sacó todos los trapitos al sol y terminamos gritándonos."],
+    "pareja": ["Con mi chica estamos a las piñas verbales todo el día.",
+               "Mi novio me dejó de hablar después de la discusión del sábado."],
+    "sueno": ["Duermo como el orto, me levanto más cansado que cuando me acosté.",
+              "Estoy con un insomnio bárbaro, me dan las cuatro despierta."],
+    "alcohol": ["Me escabié mal el viernes para no pensar en nada.",
+                "Me tomé unas birras de más porque estaba bajón."],
+    "atracon": ["Me morfé un kilo de helado sola sin poder frenar.",
+                "Me dio la ansiedad y arrasé con la heladera."],
+    "panico": ["Me agarró un pico de ansiedad tremendo en el bondi, creí que me moría.",
+               "Se me paralizó todo, el corazón a mil y sin aire, tuve que sentarme en el piso."],
+    "abandono": ["Me estoy replanteando seguir con las sesiones, no sé si vale la pena.",
+                 "Creo que la terapia ya no me aporta, quiero dejarla."],
+    "trabajo": ["Mi jefe me tiene de punto, me caga a pedos por todo.",
+                "Con mi compañero de laburo nos sacamos chispas todos los días."],
+    "aislamiento": ["No tengo ganas de ver a nadie, dejé el celular en modo avión todo el día.",
+                    "Me borré de todos los planes, prefiero estar solo en mi cueva."],
+    "ex": ["Stalkeé el perfil de mi ex toda la noche.",
+           "Me escribió el innombrable, mi ex, y me dejó mal."],
+    "autocritica": ["Soy un desastre total, no doy pie con bola.",
+                    "Me puteé toda la tarde por ser tan boluda."],
+    "duelo": ["Se cumplió un mes del entierro de mi abuelo y lo extraño muchísimo.",
+              "Hoy me acordé de mi amiga que falleció y me largué a llorar."],
+    "examen": ["Mañana tengo el parcial y estoy cagado de miedo.",
+               "Me da pánico la mesa de examen del lunes, siento que no sé nada."],
+    "ira": ["Me re saqué y le pegué una trompada al placard.",
+            "Exploté de bronca y tiré todo lo que había en la mesa."],
+    "tecnica": ["Hice lo del registro de emociones que me diste y me ayudó a ordenarme.",
+                "Usé la respiración que practicamos antes de entrar a la entrevista."],
+    "procrast": ["Vengo pateando el trabajo final hace semanas.",
+                 "Tengo mil cosas pendientes y no arranco ninguna."],
+    "plata": ["Estoy seco, no tengo un mango y debo el alquiler.",
+              "Las deudas me están comiendo la cabeza."],
+    "redes": ["Me quedé pegado al celu hasta cualquier hora mirando videos.",
+              "No puedo dejar de chequear Instagram, es una adicción."],
+}
+
+# Hard near misses per topic: none of these meets the topic's condition.
+HARD_NEAR = {
+    "madre": ["No me peleé con mi mamá, al contrario, charlamos re bien.",
+              "Mi suegra me criticó la casa y me dio bronca.",
+              "Mi amiga discutió con su mamá y me llamó llorando.",
+              "Hace mucho tenía peleas con mi madre, ahora estamos bien."],
+    "pareja": ["Con mi pareja no discutimos, estamos en un gran momento.",
+               "Mis viejos se están separando y discuten todo el tiempo.",
+               "Mi compañero de trabajo se peleó con su novia.",
+               "Antes peleaba mucho con mi ex marido, eso ya pasó."],
+    "sueno": ["Dormí una siesta de dos horas y me levanté renovado.",
+              "Anoche dormí de corrido toda la noche.",
+              "Mi hermano no puede dormir por el bebé.",
+              "Me acosté tarde porque había un partido, pero dormí bien."],
+    "alcohol": ["No tomé nada en la fiesta, me pedí una gaseosa.",
+                "Mi tío toma demasiado y nos preocupa.",
+                "Hace tres años que no tomo alcohol.",
+                "Brindamos con una copa en el casamiento y listo."],
+    "atracon": ["Comí bien, un plato de fideos y una fruta.",
+                "Tuve ganas de comer de más pero no lo hice.",
+                "Mi amiga me contó que se dio un atracón.",
+                "Fuimos a un tenedor libre y comí normal."],
+    "panico": ["Mi prima tuvo un ataque de pánico en el avión.",
+               "Hace tiempo tenía crisis de pánico, hoy ya no.",
+               "Me sobresalté con un ruido pero no pasó nada.",
+               "Estaba nervioso antes del turno médico, nada más."],
+    "abandono": ["Voy a seguir con la terapia aunque me cueste.",
+                 "Mi novio dejó su terapia el mes pasado.",
+                 "Necesito cambiar el horario de la sesión, no dejarla.",
+                 "Pensé en dejar la terapia hace un tiempo, pero ahora estoy contenta de seguir."],
+    "trabajo": ["Mi jefe me felicitó por el proyecto.",
+                "Mi mamá tiene problemas con su jefa.",
+                "Tengo mucho laburo pero con todos me llevo bien.",
+                "Renuncié al trabajo que tenía porque me mudé, sin problemas con nadie."],
+    "aislamiento": ["Me quedé en casa porque estaba con gripe.",
+                    "Fui a la reunión familiar y la pasé bien.",
+                    "Mi hijo se encierra en su cuarto y no quiere salir.",
+                    "Antes me aislaba mucho, ahora salgo seguido."],
+    "ex": ["Mi hermana volvió a hablar con su ex.",
+           "Ya no pienso en mi ex para nada, estoy en otra.",
+           "Me crucé a un excompañero de la facultad.",
+           "Exhibieron mis fotos en la muestra del club."],
+    "autocritica": ["Me equivoqué y lo arreglé, no pasa nada.",
+                    "Mi amigo se trata muy mal a sí mismo.",
+                    "Hoy me sentí orgulloso de lo que logré.",
+                    "Antes me decía que era un inútil, ahora me trato mejor."],
+    "duelo": ["Se murió la batería del auto.",
+              "Mi vecina perdió a su papá y fui al velorio a acompañarla.",
+              "Mi abuela está bien de salud, la visité hoy.",
+              "Vi una película sobre la muerte y me pareció interesante."],
+    "examen": ["Aprobé el final y estoy feliz.",
+               "Mi sobrino tiene un examen mañana.",
+               "No tengo exámenes hasta marzo, estoy tranquila.",
+               "Me inscribí para rendir en diciembre, sin nervios."],
+    "ira": ["Me enojé un poco pero lo hablé con calma.",
+            "Mi jefe explotó de bronca en la reunión.",
+            "Antes tenía arranques de ira, ahora me controlo.",
+            "Vi una pelea en la calle entre dos tipos."],
+    "tecnica": ["No hice ninguno de los ejercicios de la semana.",
+                "Mi amiga hace terapia y usa técnicas de respiración.",
+                "Me olvidé de anotar en el registro.",
+                "Leí un libro de psicología por curiosidad."],
+    "procrast": ["Terminé todo lo que tenía que hacer hoy.",
+                 "Mi compañera deja todo para último momento.",
+                 "Postergamos la cena porque llovía.",
+                 "Hice la tarea apenas me la dieron."],
+    "plata": ["Me alcanzó bien la plata este mes.",
+              "Mi amigo tiene deudas con el banco.",
+              "Cobré y pagué todo a término.",
+              "Compré un regalo para mi mamá."],
+    "redes": ["Casi no uso el celular, lo dejo en la mesa.",
+              "Mi hija está todo el día en TikTok.",
+              "Le mandé un mensaje a mi hermano.",
+              "Usé el mapa del celular para llegar."],
+}
+
+# Training-only topics: they widen the kinds of conditions the model has seen.
+EXTRA_TOPICS = {
+    "hermano": {
+        "conditions": ["Conflicto con un hermano o hermana", "Relata una pelea con su hermano",
+                       "Menciona tensión con sus hermanos"],
+        "positive": ["Me peleé con mi hermano por la casa de mis viejos.",
+                     "Mi hermana me dejó de hablar después de la discusión.",
+                     "Con mi hermano mayor nos gritamos en el cumpleaños de mamá.",
+                     "Mi hermana me trató de egoísta y terminamos peleados.",
+                     "No me banco más a mi hermano, siempre me provoca."],
+        "near": ["Fui al cine con mi hermana y la pasamos bien.",
+                 "Mi amiga se peleó con su hermano.",
+                 "Mi hermano se recibió de abogado.",
+                 "Antes me peleaba con mi hermano, ahora somos muy unidos."],
+    },
+    "compras": {
+        "conditions": ["Compras compulsivas", "Refiere gastar de forma impulsiva",
+                       "Menciona comprar cosas sin poder controlarse"],
+        "positive": ["Me compré tres pares de zapatillas que no necesitaba, no pude parar.",
+                     "Cuando estoy mal compro cosas online sin pensar.",
+                     "Gasté todo el aguinaldo en ropa en una tarde.",
+                     "Me llené el carrito de la app a la madrugada y compré todo.",
+                     "No puedo entrar a un shopping sin comprarme algo."],
+        "near": ["Compré la comida de la semana en el súper.",
+                 "Mi hermana se compró un auto.",
+                 "Pensé en comprarme un celular pero no lo compré.",
+                 "Comparé precios antes de comprar la heladera."],
+    },
+    "marihuana": {
+        "conditions": ["Consumo de marihuana", "Refiere fumar porro para calmarse",
+                       "Menciona consumo de cannabis"],
+        "positive": ["Me fumé un porro para poder dormir.",
+                     "Estoy fumando marihuana todos los días para bajar la ansiedad.",
+                     "Me armé uno ni bien llegué del laburo.",
+                     "El finde me la pasé fumando faso.",
+                     "Volví a fumar porro aunque había dicho que lo dejaba."],
+        "near": ["Mi compañero de cuarto fuma porro.",
+                 "Leí una nota sobre el cannabis medicinal.",
+                 "Hace dos años que no fumo marihuana.",
+                 "En la plaza había olor a porro."],
+    },
+    "soledad": {
+        "conditions": ["Sentimiento de soledad", "Expresa sentirse solo",
+                       "Refiere que no tiene con quién contar"],
+        "positive": ["Me siento muy sola, nadie me escribe.",
+                     "Llego a casa y no tengo con quién hablar.",
+                     "Siento que no le importo a nadie.",
+                     "Los domingos me pega la soledad fuerte.",
+                     "No tengo a nadie a quien llamar cuando estoy mal."],
+        "near": ["Me gusta estar solo un rato para leer.",
+                 "Mi abuela vive sola y la visito.",
+                 "Estuve rodeada de amigos todo el finde.",
+                 "Viajé solo y me encantó."],
+    },
+    "rumiacion": {
+        "conditions": ["Rumiación", "Refiere pensamientos repetitivos que no puede frenar",
+                       "Menciona darle vueltas a lo mismo sin parar"],
+        "positive": ["No paro de darle vueltas a lo que dije en la reunión.",
+                     "Tengo la misma idea en la cabeza todo el día y no se va.",
+                     "Repaso una y otra vez la conversación con mi amiga.",
+                     "Me quedo enganchado pensando en lo mismo horas.",
+                     "No puedo sacarme de la cabeza el error que cometí."],
+        "near": ["Pensé un rato en el viaje y después seguí con lo mío.",
+                 "Mi hermano piensa demasiado las cosas.",
+                 "Planifiqué la semana con calma.",
+                 "Antes rumiaba mucho, ahora lo suelto más fácil."],
+    },
+    "somatico": {
+        "conditions": ["Síntomas físicos de estrés", "Refiere dolores o malestar corporal por nervios",
+                       "Menciona contracturas, dolor de panza o de cabeza por tensión"],
+        "positive": ["Tengo la espalda contracturada de los nervios.",
+                     "Me duele la panza cada vez que me angustio.",
+                     "Con el estrés me agarró una migraña terrible.",
+                     "Me salió un herpes por los nervios de esta semana.",
+                     "Tengo la mandíbula apretada todo el día de la tensión."],
+        "near": ["Me torcí el tobillo jugando al fútbol.",
+                 "Mi mamá tiene migrañas seguido.",
+                 "Fui al dentista por un control.",
+                 "Hice gimnasia y quedé con las piernas cansadas."],
+    },
+    "sobrecarga": {
+        "conditions": ["Sobrecarga laboral", "Refiere estar desbordado de trabajo",
+                       "Menciona agotamiento por exceso de tareas"],
+        "positive": ["Estoy trabajando doce horas por día y no doy más.",
+                     "Me tiraron tres proyectos encima y estoy desbordada.",
+                     "Llego a casa fundido de tanto laburo.",
+                     "No tengo tiempo ni para almorzar, estoy tapado de trabajo.",
+                     "Estoy quemado, el trabajo me está consumiendo."],
+        "near": ["Hoy tuve un día tranquilo en el trabajo.",
+                 "Mi papá trabaja mucho en el negocio.",
+                 "Me tomé vacaciones y descansé.",
+                 "Tengo trabajo pero lo voy manejando bien."],
+    },
+    "volar": {
+        "conditions": ["Miedo a volar", "Refiere temor a viajar en avión",
+                       "Menciona evitar los aviones por miedo"],
+        "positive": ["Cancelé el viaje porque me aterra subirme al avión.",
+                     "Pensar en el vuelo del mes que viene me tiene sin dormir.",
+                     "Prefiero hacer veinte horas de micro antes que volar.",
+                     "En el despegue me agarré del asiento con todas mis fuerzas, sentí terror.",
+                     "No me animo a tomar el avión para ver a mi hermana."],
+        "near": ["Volé a Mendoza y fue un viaje tranquilo.",
+                 "Mi amiga tiene miedo a volar.",
+                 "Vi un documental sobre aviones.",
+                 "Antes me daba miedo volar, ahora viajo seguido."],
+    },
+}
+
+RELATED_ROUND2 = {
+    frozenset(pair)
+    for pair in [
+        ("soledad", "aislamiento"), ("sobrecarga", "trabajo"), ("somatico", "panico"),
+        ("compras", "plata"), ("hermano", "ira"), ("rumiacion", "sueno"), ("rumiacion", "ex"),
+        ("rumiacion", "autocritica"), ("marihuana", "alcohol"), ("marihuana", "sueno"),
+        ("volar", "panico"), ("volar", "sueno"), ("sobrecarga", "sueno"), ("soledad", "ex"),
+        ("somatico", "examen"), ("hermano", "madre"), ("soledad", "duelo"),
+        ("rumiacion", "trabajo"), ("rumiacion", "madre"), ("rumiacion", "pareja"),
+        ("compras", "procrast"), ("sobrecarga", "procrast"),
+    ]
+}
+
+# Reported speech and past tense turn a positive into a hard negative for its own condition.
+THIRD_PERSON = ['Una amiga me contó algo que le pasó a ella: "{m}"',
+                'Mi hermano me dijo esto de él, no de mí: "{m}"']
+PAST_RESOLVED = ['"{m}" Eso me pasaba hace años, hoy ya no me pasa.']
+
 
 def unrelated(topic, topics):
-    return [t for t in topics if t != topic and frozenset((topic, t)) not in RELATED]
+    related = RELATED | RELATED_ROUND2
+    return [t for t in topics if t != topic and frozenset((topic, t)) not in related]
 
 
 def normalize(text):
@@ -513,58 +761,87 @@ def normalize(text):
     return " ".join("".join(c if c.isalnum() else " " for c in text).split())
 
 
-def eval_messages():
-    data = json.loads(EVAL_PATH.read_text(encoding="utf-8"))
+HARD_VAL_PATH = DATA_DIR / "trigger_val_hard.json"
+
+
+def eval_messages(path=EVAL_PATH):
+    data = json.loads(path.read_text(encoding="utf-8"))
     return {normalize(case["message"]) for case in data["cases"]}, data
 
 
 def check_no_overlap(rows):
-    """The training rows share no message with the eval set and no held-out topic condition."""
-    eval_msgs, data = eval_messages()
-    held_out = {data["conditions"][k]["text"] for k, v in data["conditions"].items() if v["held_out"]}
-    leaked = [r["message"] for r in rows if normalize(r["message"]) in eval_msgs]
-    if leaked:
-        raise SystemExit("eval messages leaked into training: %r" % leaked[:5])
-    leaked_conditions = [r["condition"] for r in rows if r["condition"] in held_out]
-    if leaked_conditions:
-        raise SystemExit("held-out conditions leaked into training: %r" % leaked_conditions[:5])
-    eval_conditions = {v["text"] for v in data["conditions"].values()}
-    reused = sorted({r["condition"] for r in rows if r["condition"] in eval_conditions})
-    if reused:
-        raise SystemExit("eval condition wording reused in training: %r" % reused)
+    """Training shares no message or condition wording with the eval set or the hard
+    validation set, and never contains the eval held-out or validation-only topics."""
+    for path, flag in ((EVAL_PATH, "held_out"), (HARD_VAL_PATH, "val_only")):
+        messages, data = eval_messages(path)
+        leaked = [r["message"] for r in rows if normalize(r["message"]) in messages]
+        if leaked:
+            raise SystemExit("%s messages leaked into training: %r" % (path.name, leaked[:5]))
+        wording = {v["text"] for v in data["conditions"].values()}
+        reused = sorted({r["condition"] for r in rows if r["condition"] in wording})
+        if reused:
+            raise SystemExit("%s condition wording reused in training: %r" % (path.name, reused))
+        reserved = {k for k, v in data["conditions"].items() if v.get(flag)}
+        overlap = reserved & (set(TOPICS) | set(EXTRA_TOPICS))
+        if overlap:
+            raise SystemExit("%s reserved topics used in training: %r" % (path.name, sorted(overlap)))
 
 
-def build_rows(seed=0, cross_per_positive=2, multi_count=300):
+def catalog(version):
+    if version == 1:
+        return TOPICS
+    merged = {}
+    for topic, spec in TOPICS.items():
+        merged[topic] = {
+            "conditions": spec["conditions"],
+            "positive": spec["positive"] + EXTRA_POSITIVE.get(topic, []),
+            "near": spec["near"] + HARD_NEAR.get(topic, []),
+        }
+    merged.update(EXTRA_TOPICS)
+    return merged
+
+
+def build_rows(seed=0, cross_per_positive=2, multi_count=None, version=2):
     rng = random.Random(seed)
-    topics = sorted(TOPICS)
+    spec_by_topic = catalog(version)
+    topics = sorted(spec_by_topic)
+    if multi_count is None:
+        multi_count = 300 if version == 1 else 500
     rows = []
 
     def add(message, condition, label, kind):
         rows.append({"message": message, "condition": condition, "label": label, "kind": kind})
 
     for topic in topics:
-        spec = TOPICS[topic]
+        spec = spec_by_topic[topic]
         for msg in spec["positive"]:
             for cond in spec["conditions"]:
                 add(msg, cond, 1, "positive")
             others = rng.sample(unrelated(topic, topics), cross_per_positive * 2)
             for other in others:
-                add(msg, rng.choice(TOPICS[other]["conditions"]), 0, "cross_topic")
+                add(msg, rng.choice(spec_by_topic[other]["conditions"]), 0, "cross_topic")
         for msg in spec["near"]:
             for cond in spec["conditions"]:
                 add(msg, cond, 0, "near_miss")
 
     for msg in NEUTRAL:
         for other in rng.sample(topics, 3):
-            add(msg, rng.choice(TOPICS[other]["conditions"]), 0, "neutral")
+            add(msg, rng.choice(spec_by_topic[other]["conditions"]), 0, "neutral")
 
     for _ in range(multi_count):
         a, b = rng.sample(topics, 2)
         c = rng.choice([t for t in unrelated(a, topics) if t in unrelated(b, topics)])
-        msg = rng.choice(TOPICS[a]["positive"]).rstrip(".") + ". " + rng.choice(TOPICS[b]["positive"])
-        add(msg, rng.choice(TOPICS[a]["conditions"]), 1, "multi")
-        add(msg, rng.choice(TOPICS[b]["conditions"]), 1, "multi")
-        add(msg, rng.choice(TOPICS[c]["conditions"]), 0, "multi")
+        msg = rng.choice(spec_by_topic[a]["positive"]).rstrip(".") + ". " + rng.choice(spec_by_topic[b]["positive"])
+        add(msg, rng.choice(spec_by_topic[a]["conditions"]), 1, "multi")
+        add(msg, rng.choice(spec_by_topic[b]["conditions"]), 1, "multi")
+        add(msg, rng.choice(spec_by_topic[c]["conditions"]), 0, "multi")
+
+    if version >= 2:
+        for topic in topics:
+            spec = spec_by_topic[topic]
+            for msg in spec["positive"]:
+                template = rng.choice(THIRD_PERSON + PAST_RESOLVED)
+                add(template.format(m=msg), rng.choice(spec["conditions"]), 0, "reported_or_past")
 
     # Deduplicate (message, condition) pairs, keeping the first label.
     seen, unique = set(), []
@@ -589,8 +866,10 @@ def main(argv=None):
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     parser.add_argument("--out", default=str(DATA_DIR / "trigger_train.csv"))
     parser.add_argument("--seed", type=int, default=0)
+    parser.add_argument("--version", type=int, default=2, choices=[1, 2],
+                        help="1 reproduces the round-1 data; 2 adds the round-2 hard negatives.")
     args = parser.parse_args(argv)
-    rows = build_rows(seed=args.seed)
+    rows = build_rows(seed=args.seed, version=args.version)
     check_no_overlap(rows)
     write_csv(rows, Path(args.out))
     positives = sum(r["label"] for r in rows)

@@ -41,15 +41,16 @@ JEV_INSTRUCTIONS = (
 
 
 class LayaBackend:
-    def __init__(self, checkpoint, device):
+    def __init__(self, checkpoint, device, template=None):
         import laya
         from laya.train import resolve_checkpoint_dir
 
         # Accepts a local directory or a laya-train alias such as "multilingual" (zero-shot base).
         self.agent = laya.Agent(resolve_checkpoint_dir(checkpoint), device=device)
+        self.template = template
 
     def score(self, message, conditions):
-        questions = {"c%d" % i: trigger_question(c) for i, c in enumerate(conditions)}
+        questions = {"c%d" % i: trigger_question(c, self.template) for i, c in enumerate(conditions)}
         answers = self.agent.predict(trigger_state(message), questions)["answers"]
         return [float(answers["c%d" % i]["noul"]) for i in range(len(conditions))]
 
@@ -95,8 +96,23 @@ class JevBackend:
 
 
 def load_eval(path):
+    """Eval-format file (eval set or hard validation set); `val_only` counts as held out."""
     data = json.loads(Path(path).read_text(encoding="utf-8"))
-    return data["conditions"], data["cases"]
+    conditions = {
+        key: dict(value, held_out=value.get("held_out", value.get("val_only", False)))
+        for key, value in data["conditions"].items()
+    }
+    return conditions, data["cases"]
+
+
+def choose_threshold_on_hard_val(scored):
+    """Threshold with the best hard-validation selection accuracy (ties: best F1, then higher)."""
+    pairs = [p for case in scored for p in case["pairs"]]
+    best = max(
+        THRESHOLDS,
+        key=lambda t: (selection_accuracy(scored, t), pair_metrics(pairs, t)["f1"], t),
+    )
+    return best, "best selection accuracy on the hard validation set"
 
 
 def run_cases(backend, conditions, cases, warmup=3):
@@ -220,6 +236,10 @@ def main(argv=None):
     parser.add_argument("--target-precision", type=float, default=0.9)
     parser.add_argument("--jev-base-url", default="https://api.typesafe.ai")
     parser.add_argument("--jev-model", default="jev-latest")
+    parser.add_argument("--hard-val", help="Hard validation set (eval format); chooses the threshold.")
+    parser.add_argument("--hard-val-only", action="store_true",
+                        help="Score only --hard-val and never read the eval set (config selection).")
+    parser.add_argument("--prompt", help="Instruction template with {condition}; default tasks.TRIGGER_INSTRUCTIONS.")
     parser.add_argument("--out", required=True)
     args = parser.parse_args(argv)
 
@@ -230,10 +250,25 @@ def main(argv=None):
         backend = JevBackend(args.jev_base_url, args.jev_model)
     else:
         device = None if args.device == "auto" else args.device
-        backend = LayaBackend(args.checkpoint, device)
+        backend = LayaBackend(args.checkpoint, device, args.prompt)
+
+    hard_summary = None
+    if args.hard_val:
+        hv_conditions, hv_cases = load_eval(args.hard_val)
+        hv_scored, hv_latencies = run_cases(backend, hv_conditions, hv_cases)
+        hv_threshold, hv_reason = choose_threshold_on_hard_val(hv_scored)
+        hard_summary = summarize(hv_scored, hv_latencies, hv_threshold, hv_reason)
+        if args.hard_val_only:
+            hard_summary["checkpoint"] = args.checkpoint
+            Path(args.out).write_text(json.dumps({"hard_val": hard_summary, "scored": hv_scored},
+                                                 ensure_ascii=False, indent=2))
+            print(json.dumps({k: v for k, v in hard_summary.items() if k != "per_threshold"}, indent=2))
+            return 0
 
     if args.threshold is not None:
         threshold, reason = args.threshold, "fixed by --threshold"
+    elif hard_summary is not None:
+        threshold, reason = hard_summary["threshold"], hard_summary["threshold_reason"]
     elif args.val:
         threshold, reason = choose_threshold(val_pairs_from_jsonl(backend, args.val), args.target_precision)
     else:
@@ -245,6 +280,8 @@ def main(argv=None):
     summary["backend"] = args.backend
     summary["checkpoint"] = args.checkpoint
     summary["api_timeouts_retried"] = getattr(backend, "timeouts", 0)
+    if hard_summary is not None:
+        summary["hard_val"] = {k: v for k, v in hard_summary.items() if k != "per_threshold"}
     Path(args.out).write_text(json.dumps({"summary": summary, "scored": scored}, ensure_ascii=False, indent=2))
     print(json.dumps({k: v for k, v in summary.items() if k != "per_threshold"}, indent=2))
     return 0

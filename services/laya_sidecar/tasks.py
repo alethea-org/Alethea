@@ -23,8 +23,9 @@ class TaskInputError(ValueError):
         self.code = code
 
 
-def trigger_question(condition):
-    return {"type": "noul", "instructions": TRIGGER_INSTRUCTIONS.format(condition=condition)}
+def trigger_question(condition, template=None):
+    """The Noul question for one condition; `template` lets training compare prompt wordings."""
+    return {"type": "noul", "instructions": (template or TRIGGER_INSTRUCTIONS).format(condition=condition)}
 
 
 def trigger_state(message):
