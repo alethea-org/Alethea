@@ -87,21 +87,27 @@ defmodule AletheaWeb.DashboardLive.Components.PatientSearch do
     <div>
       <%!-- ── Command bar — one row for every control ── --%>
       <div class="cmdbar">
-        <div class="cmdbar__search">
+        <%!-- `phx-change` only fires from inside a form: a bare input
+             never sent the query, so the search did nothing. --%>
+        <form
+          id={"#{@id}-form"}
+          class="cmdbar__search"
+          phx-change="search"
+          phx-submit="search"
+          phx-target={@myself}
+        >
           <.icon name="hero-magnifying-glass" class="cmdbar__search-icon" />
           <input
             type="text"
             name="q"
             value={@query}
             placeholder="Buscar por alias…"
-            phx-change="search"
-            phx-target={@myself}
             phx-debounce="300"
             autocomplete="off"
             aria-label="Buscar paciente por alias"
             class="text-input"
           />
-        </div>
+        </form>
         <span class="cmdbar__count">{length(@filtered)} de {length(@patients)}</span>
         <div class="cmdbar__divider"></div>
 
@@ -161,7 +167,7 @@ defmodule AletheaWeb.DashboardLive.Components.PatientSearch do
       <nav :if={@filtered != []} id={"#{@id}-results"} class="patient-grid">
         <.link
           :for={patient <- @filtered}
-          patch={~p"/dashboard/patients/#{patient.id}"}
+          navigate={~p"/dashboard/patients/#{patient.id}"}
           id={"ps-patient-#{patient.id}"}
           class={[
             "patient-card",
