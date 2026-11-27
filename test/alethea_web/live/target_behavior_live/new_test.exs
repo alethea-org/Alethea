@@ -30,7 +30,7 @@ defmodule AletheaWeb.TargetBehaviorLive.NewTest do
 
       assert has_element?(
                view,
-               "#cancel-target-behavior-link[href='/dashboard/patients/#{patient.id}']"
+               "#cancel-target-behavior-link[href='/dashboard/patients/#{patient.id}/conductas']"
              )
     end
 
@@ -83,7 +83,7 @@ defmodule AletheaWeb.TargetBehaviorLive.NewTest do
         }
       )
 
-      {:ok, dashboard_view, _html} = live(conn, ~p"/dashboard/patients/#{patient.id}")
+      {:ok, dashboard_view, _html} = live(conn, ~p"/dashboard/patients/#{patient.id}/conductas")
 
       assert has_element?(
                dashboard_view,
@@ -109,9 +109,15 @@ defmodule AletheaWeb.TargetBehaviorLive.NewTest do
         |> render_click()
 
       assert {:ok, dashboard_view, _html} =
-               follow_redirect(result, conn, ~p"/dashboard/patients/#{patient.id}")
+               follow_redirect(result, conn, ~p"/dashboard/patients/#{patient.id}/conductas")
 
-      assert has_element?(dashboard_view, "#target-behaviors-section")
+      assert has_element?(dashboard_view, "#patient-view")
+
+      assert has_element?(
+               dashboard_view,
+               "#patient-tab-conductas[href='/dashboard/patients/#{patient.id}/conductas']"
+             )
+
       assert Repo.aggregate(TargetBehavior, :count) == 0
       refute_enqueued(worker: ClinicalRecordOutboxWorker)
     end

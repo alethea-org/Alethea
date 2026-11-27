@@ -163,6 +163,7 @@ defmodule AletheaWeb.Router do
       ] do
       live("/dashboard", DashboardLive, :index)
       live("/dashboard/patients/:id", DashboardLive, :show)
+      live("/dashboard/patients/:id/:tab", DashboardLive, :show)
       live("/patients", PatientLive.Index, :index)
       live("/patients/new", PatientLive.Index, :new)
 

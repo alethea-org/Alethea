@@ -112,7 +112,7 @@ defmodule AletheaWeb.TriggersLiveTest do
       conn: conn,
       patient: patient
     } do
-      expected_target = "/patients/#{patient.id}/triggers"
+      expected_target = "/dashboard/patients/#{patient.id}/triggers"
 
       assert {:error, {:live_redirect, %{to: ^expected_target}}} =
                live(conn, ~p"/patients/#{patient.id}/triggers/messages/malformed-msg-uuid")

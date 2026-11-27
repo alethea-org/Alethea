@@ -35,7 +35,16 @@ defmodule AletheaWeb.ConsultationLive do
   import AletheaWeb.GroundedChat.HypothesisPanel, only: [hypothesis_panel: 1]
 
   @impl true
+  # Rendered inside a tab of the patient view (`AletheaWeb.DashboardLive`).
+  def mount(:not_mounted_at_router, %{"patient_id" => patient_id} = session, socket) do
+    case AletheaWeb.EmbeddedTab.authenticate(session, socket) do
+      {:cont, socket} -> mount(%{"patient_id" => patient_id}, session, socket)
+      {:halt, socket} -> {:ok, socket}
+    end
+  end
+
   def mount(%{"patient_id" => patient_id}, _session, socket) do
+    socket = assign_new(socket, :embedded, fn -> false end)
     professional = socket.assigns.current_professional
 
     case Consultation.open(professional, patient_id) do

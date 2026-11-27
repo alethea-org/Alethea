@@ -3664,3 +3664,50 @@ button.phx-submit-loading::after,
 .billing-plan .button-primary { margin-top: auto; }
 .billing-footer { margin-top: var(--spacing-lg); color: var(--colors-muted); font-size: 13px; }
 .billing-footer a { text-decoration: underline; }
+
+/* =================================================================
+   Patient view — header, switcher and tab bar (patient-tabs).
+================================================================= */
+
+.ptp-head { margin-bottom: var(--spacing-md); }
+.ptp-back {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 13px;
+  color: var(--colors-muted);
+  text-decoration: none;
+  margin-bottom: var(--spacing-xs);
+}
+.ptp-back:hover { color: var(--colors-ink); }
+.ptp-head__row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--spacing-md);
+  flex-wrap: wrap;
+}
+.ptp-head__title { display: flex; align-items: center; gap: 12px; min-width: 0; flex-wrap: wrap; }
+.ptp-head__title .pt-h1 { margin: 0; }
+.ptp-tabs {
+  display: flex;
+  gap: 2px;
+  margin-top: var(--spacing-md);
+  border-bottom: 1px solid var(--colors-hairline);
+  overflow-x: auto;
+  scrollbar-width: none;
+}
+.ptp-tabs::-webkit-scrollbar { display: none; }
+.ptp-tab {
+  flex: none;
+  padding: 10px 14px;
+  font-size: 14px;
+  color: var(--colors-muted);
+  text-decoration: none;
+  border-bottom: 2px solid transparent;
+  margin-bottom: -1px;
+  white-space: nowrap;
+}
+.ptp-tab:hover { color: var(--colors-ink); }
+.ptp-tab--on { color: var(--colors-ink); font-weight: 600; border-bottom-color: var(--colors-ink); }
+.pta-chatlog--full { max-height: 70vh; min-height: 320px; }

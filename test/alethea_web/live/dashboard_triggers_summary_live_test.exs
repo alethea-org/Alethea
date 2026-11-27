@@ -113,7 +113,7 @@ defmodule AletheaWeb.DashboardTriggersSummaryLiveTest do
       refute has_element?(view, "#trigger-metric-needs-approval")
     end
 
-    test "links directly to the patient's triggers management page", %{
+    test "links to the patient's Triggers tab", %{
       conn: conn,
       patient: patient
     } do
@@ -121,7 +121,7 @@ defmodule AletheaWeb.DashboardTriggersSummaryLiveTest do
 
       assert has_element?(
                view,
-               "#triggers-card-manage-link[href='/patients/#{patient.id}/triggers']"
+               "#triggers-card-manage-link[href='/dashboard/patients/#{patient.id}/triggers']"
              )
     end
 
@@ -181,10 +181,12 @@ defmodule AletheaWeb.DashboardTriggersSummaryLiveTest do
       assert has_element?(view, "#trigger-metric-inactive", "1")
       assert has_element?(view, "#triggers-total-badge", "2")
 
-      # Switch to Patient 2
+      # Switch to Patient 2 within the same view via the patient switcher
       view
-      |> element("a[href='/dashboard/patients/#{patient2.id}']")
-      |> render_click()
+      |> form("#patient-switcher", %{patient_id: patient2.id})
+      |> render_change()
+
+      assert_patch(view, ~p"/dashboard/patients/#{patient2.id}")
 
       # Counts must reflect Patient 2 (0 triggers), no leakage from Patient 1
       assert has_element?(view, "#triggers-summary-empty")

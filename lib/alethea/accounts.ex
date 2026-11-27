@@ -192,6 +192,16 @@ defmodule Alethea.Accounts do
     |> Repo.update()
   end
 
+  @doc """
+  Renames a patient. The alias is the only plaintext identifier, so it is
+  trimmed and must not be blank.
+  """
+  def update_patient_alias(%Patient{} = patient, new_alias) when is_binary(new_alias) do
+    patient
+    |> Patient.changeset(%{alias: String.trim(new_alias)})
+    |> Repo.update()
+  end
+
   def update_patient_timezone(%Patient{} = patient, timezone) do
     update_patient(patient, %{timezone: timezone})
   end

@@ -1,0 +1,39 @@
+# Patient tabs: one patient view with a tab bar
+
+Objective: replace the per-patient action buttons with a tab bar inside one LiveView (`DashboardLive`), split "Mi semana" from the patient view, and fix the patient search.
+Branch: `feat/patient-tabs` · Delivery: `ask-on-risk` · Runner: `mix test` / `mix precommit`.
+
+## Specs
+
+- **S1 — Tab bar.** "cambiar todos los botones de "notas clínicas", "sesiones grabadas", "triggers" y "nueva conducta objetivo", por un navbar de pestañas que vaya debajo del nombre del paciente". Tabs, in order: Resumen · Conversación · Chat clínico · Notas clínicas · Sesiones grabadas · Triggers · Conductas objetivo · Configuración (Q2, Q3).
+- **S2 — One LiveView.** "q1: todo en una sola liveview." Tabs switch with `live_patch`; each tab has its own URL (`/dashboard/patients/:id/<tab>`); old URLs redirect to their tab (Q8).
+- **S3 — Chat clínico.** "el botón de consulta clínica no esté en esta vista [Mis pacientes] sino que esté en la vista de dashboard ... una pestaña que sea "chat clínico"".
+- **S4 — Conversación.** "otra pestaña que sea chat en el que se va a poder ver de forma más grande la conversación que tiene el paciente en telegram". States (Q11): not invited → invite panel; invited, no messages → "Todavía no hay mensajes"; with messages → explicit "Descifrar conversación" (audited, Q6), then the chat full size.
+- **S5 — Remove "Sesión y chat".** "la sección en Sesión y chat desaparecerla". Its content moves: chat → Conversación; schedule, timezone → Configuración; Telegram invite → Conversación while not invited, re-invite → Configuración ("eso lo dejamos en la venta de conversación cuando el paciente todavía no fue invitado. Si hay que reinvitar al paciente, ahí sí desde ajustes.").
+- **S6 — Configuración.** "configuración que ahí pondríamos la vista en la que se configuran las cosas del paciente, por ejemplo el horario de su consulta, su key de encriptación, y lo que sea que se te ocurra". Contents (Q10): session day/time, timezone, alias, Telegram status + re-invite, vault status (never key material, Q9), archive patient. No cryptographic deletion.
+- **S7 — Conductas objetivo tab.** List of target behaviors (moved out of Resumen) with the "Nueva conducta objetivo" button inside (Q4).
+- **S8 — Patient search works.** "no funciona el buscador del dashboard. Tiene que funcionar si buscás al paciente."
+- **S9 — Three screens (Q12, Q13).** "Mis pacientes" = directory: grid wrapping in rows, search + filters, urgent first; card fully clickable to Resumen, no "Consulta clínica" button (Q7). "Dashboard" = my week: needs-attention + week agenda, no 30-card grid. Patient view = only that patient, "← Mi semana" link and an "Ir a otro…" patient switcher in the header.
+
+## Tasks
+
+| ID | Specs | Route | Status | Commit |
+|---|---|---|---|---|
+| T1 | S8, S9 (Mis pacientes card) | inline | done (GREEN: index_test 3 new) | |
+| T2 | S9 (Mi semana vs patient view, header) | inline | done (GREEN: tabs_test S9) | |
+| T3 | S1, S2 (tab bar, `:tab` param, Resumen) | inline | done (GREEN: tabs_test S1/S2) | |
+| T4 | S4, S5 (Conversación) | inline | done (GREEN: tabs_test S4) | |
+| T5 | S5, S6 (Configuración) | inline | done (GREEN: tabs_test S6) | |
+| T6 | S7 (Conductas objetivo) | inline | done (GREEN: tabs_test S7) | |
+| T7 | S3, S1 (embed Chat clínico, Notas, Sesiones, Triggers via `live_render`) | inline | done (GREEN: tabs_test embedded) | |
+| T8 | S2 (old routes redirect + tests moved) | inline | pending | |
+
+Route evidence: no Writer trigger (units depend on the shared tab shell); parent works inline.
+
+## Log
+
+- **L1 (2026-11-27, user):** "listo, ya estoy adentro. Me gustaría que el botón de consulta clínica no esté en esta vista[Image #13] sino que esté en la vista de dashboard. O sea, cuando esté en el dashboard del paciente que haya una pestaña que sea "chat clínico". Para eso deberíamos cambiar todos los botones de "notas clínicas", "sesiones grabadas", "triggers" y "nueva conducta objetivo", por un navbar de pestañas que vaya debajo del nombre del paciente y en esas pestañas agregamos chat clínico y otra pestaña que sea chat en el que se va a poder ver de forma más grande la conversación que tiene el paciente en telegram. O sea la sección en Sesión y chat desaparecerla. Haceme un /grill-me de esto"
+- **L2 (user):** "q1: todo en una sola liveview. q2: falta configuración ... q5:Yo diría que va todo en ajustes, excepto la invitación a telegram ... otra cosa que agregar es que no funciona el buscador del dashboard. Tiene que funcionar si buscás al paciente. La gran pregunta es qué pasa si tenemos 30 pacientes"
+- **L3 (user):** "acepto todas" (Q8–Q12); "ok, probemos así y veo cómo queda" (Q13: separate screens).
+- **L4 (mapping):** search bug = `phx-change` input outside a `<form>` (`patient_search.ex:92`). Mis pacientes "Dashboard" button goes to `/dashboard?patient_id=` which `:index` ignores (`patient_live/index.ex:267`). `archive_patient/1` exists, unused; no alias update fn. Triggers (2070 lines) and Review (3502) too big to convert → `live_render` children; Review and MessageView stay routes.
+- **L5 (impl):** T1–T7 inline. `AletheaWeb.EmbeddedTab` runs the live_session on_mount chain for `live_render` children (children do not get router on_mount hooks); each child still authorizes the patient itself. Conversación: decrypt button always shown (mock/disconnected patients keep history access); invite block on top when not connected. Re-invite of an already connected patient: button stays disabled (existing behavior) — open question for the user. Old tests (30) moved to tab URLs by a delegated test-only writer (context backstop).

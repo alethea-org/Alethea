@@ -15,7 +15,16 @@ defmodule AletheaWeb.TriggersLive.Index do
   alias Alethea.Triggers
 
   @impl true
+  # Rendered inside a tab of the patient view (`AletheaWeb.DashboardLive`).
+  def mount(:not_mounted_at_router, %{"patient_id" => patient_id} = session, socket) do
+    case AletheaWeb.EmbeddedTab.authenticate(session, socket) do
+      {:cont, socket} -> mount(%{"patient_id" => patient_id}, session, socket)
+      {:halt, socket} -> {:ok, socket}
+    end
+  end
+
   def mount(%{"patient_id" => patient_id}, _session, socket) do
+    socket = assign_new(socket, :embedded, fn -> false end)
     professional = socket.assigns.current_professional
 
     with {:ok, valid_patient_id} <- Ecto.UUID.cast(patient_id),
@@ -1137,6 +1146,7 @@ defmodule AletheaWeb.TriggersLive.Index do
       <div style="display: flex; align-items: center; justify-content: space-between; margin-bottom: 20px;">
         <div>
           <.link
+            :if={!@embedded}
             id="back-to-dashboard-link"
             navigate={~p"/dashboard/patients/#{@patient.id}"}
             class="button-secondary button-secondary--sm"
@@ -1145,7 +1155,7 @@ defmodule AletheaWeb.TriggersLive.Index do
             <.icon name="hero-chevron-left" class="size-4" />
             <span>Volver al dashboard</span>
           </.link>
-          <h1 class="pt-h1">Triggers · {@patient.alias}</h1>
+          <h1 :if={!@embedded} class="pt-h1">Triggers · {@patient.alias}</h1>
           <p class="pt-muted">Programación de mensajes proactivos aprobados.</p>
         </div>
       </div>
