@@ -314,13 +314,25 @@ defmodule AletheaWeb.DashboardPatientTabsTest do
       assert Repo.reload!(patient).alias == patient.alias
     end
 
+    test "archiving asks in the app's own dialog, not the browser's confirm", %{
+      conn: conn,
+      patient: patient
+    } do
+      {:ok, view, _html} = live(conn, ~p"/dashboard/patients/#{patient.id}/configuracion")
+
+      refute has_element?(view, "#archive-patient-button[data-confirm]")
+      assert has_element?(view, "dialog#archive-patient-dialog #archive-patient-confirm")
+      assert has_element?(view, "dialog#archive-patient-dialog #archive-patient-cancel")
+      assert Repo.reload!(patient).status == "active"
+    end
+
     test "archiving and reactivating flip the status and are audited", %{
       conn: conn,
       patient: patient
     } do
       {:ok, view, _html} = live(conn, ~p"/dashboard/patients/#{patient.id}/configuracion")
 
-      view |> element("#archive-patient-button") |> render_click()
+      view |> element("#archive-patient-confirm") |> render_click()
       assert Repo.reload!(patient).status == "archived"
       assert has_element?(view, "#patient-header", "Archivado")
 

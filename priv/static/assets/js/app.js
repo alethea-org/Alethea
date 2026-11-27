@@ -7,12 +7,12 @@ document.querySelectorAll("[role=alert][data-flash]").forEach((el) => {
 
 // Handle modal show/hide
 window.addEventListener("js:show-modal", (e) => {
-  const el = document.getElementById(e.detail.id);
+  const el = e.detail && e.detail.id ? document.getElementById(e.detail.id) : e.target;
   if (el && el.showModal) el.showModal();
 });
 
 window.addEventListener("js:hide-modal", (e) => {
-  const el = document.getElementById(e.detail.id);
+  const el = e.detail && e.detail.id ? document.getElementById(e.detail.id) : e.target;
   if (el && el.close) el.close();
 });
 

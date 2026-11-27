@@ -3921,8 +3921,7 @@ button.phx-submit-loading::after,
 .ptx-row__controls--stack { flex-direction: column; align-items: flex-start; }
 .ptx-fields { display: flex; align-items: flex-end; gap: var(--spacing-sm); flex-wrap: wrap; }
 .ptx-field { display: flex; flex-direction: column; gap: 6px; }
-.ptx-field--grow { flex: 1 1 320px; max-width: 420px; }
-.ptx-row__controls > form, .ptx-row__controls .ptx-fields:has(.ptx-field--grow) { flex: 1 1 auto; }
+.ptx-field--grow { flex: 0 1 360px; min-width: 220px; }
 .ptx-field .field { margin: 0; }
 .ptx-label { font-size: 12px; font-weight: 500; color: var(--colors-body); }
 .ptx-inline { display: flex; align-items: center; gap: var(--spacing-sm); flex-wrap: wrap; }
@@ -3965,4 +3964,28 @@ button.phx-submit-loading::after,
 @media (max-width: 720px) {
   .ptx-panel { padding: var(--spacing-md); }
   .ptx-row { grid-template-columns: 1fr; gap: var(--spacing-sm); }
+}
+
+/* Confirmation dialog — same panel, type and buttons as the settings. */
+.ptx-dialog {
+  /* A global reset zeroes dialog margins; center it explicitly. */
+  position: fixed;
+  inset: 0;
+  margin: auto;
+  height: fit-content;
+  width: min(440px, calc(100vw - 32px));
+  padding: var(--spacing-lg);
+  border: 1px solid var(--colors-hairline);
+  border-radius: var(--rounded-lg);
+  background: var(--colors-canvas);
+  color: var(--colors-ink);
+  box-shadow: var(--shadow-modal);
+}
+.ptx-dialog::backdrop { background: rgba(24, 29, 38, 0.32); backdrop-filter: blur(2px); }
+.ptx-dialog .ptx-desc { margin-top: var(--spacing-xs); }
+.ptx-dialog__actions {
+  display: flex;
+  justify-content: flex-end;
+  gap: var(--spacing-xs);
+  margin-top: var(--spacing-lg);
 }

@@ -788,8 +788,7 @@
                 <button
                   id="archive-patient-button"
                   type="button"
-                  phx-click="archive_patient"
-                  data-confirm="¿Archivar a este paciente?"
+                  phx-click={JS.dispatch("js:show-modal", to: "#archive-patient-dialog")}
                   class="ptx-button ptx-button--ghost"
                 >
                   Archivar paciente
@@ -799,6 +798,45 @@
           </div>
         </div>
       </section>
+      <%!-- Archive confirmation — the app's own dialog, not the browser's
+           confirm(). `phx-update="ignore"` keeps LiveView patches from
+           dropping the `open` attribute while it is showing. --%>
+      <dialog
+        :if={@tab == "configuracion"}
+        id="archive-patient-dialog"
+        class="ptx-dialog"
+        phx-update="ignore"
+        aria-labelledby="archive-patient-dialog-title"
+      >
+        <h2 id="archive-patient-dialog-title" class="ptx-title">
+          ¿Archivar a {@selected_patient.alias}?
+        </h2>
+        <p class="ptx-desc">
+          Deja de aparecer como "En seguimiento". Sus datos, notas y conversaciones
+          no se borran, y podés reactivarlo cuando quieras desde Configuración.
+        </p>
+        <div class="ptx-dialog__actions">
+          <button
+            id="archive-patient-cancel"
+            type="button"
+            phx-click={JS.dispatch("js:hide-modal", to: "#archive-patient-dialog")}
+            class="ptx-button ptx-button--ghost"
+          >
+            Cancelar
+          </button>
+          <button
+            id="archive-patient-confirm"
+            type="button"
+            phx-click={
+              JS.dispatch("js:hide-modal", to: "#archive-patient-dialog")
+              |> JS.push("archive_patient")
+            }
+            class="ptx-button"
+          >
+            Archivar paciente
+          </button>
+        </div>
+      </dialog>
     </div>
   <% end %>
 </div>
