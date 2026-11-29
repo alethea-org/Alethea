@@ -8,7 +8,8 @@ defmodule AletheaWeb.SessionRecordingLive.Index do
   recording, each `"chunk"` (base64, about every 10 s) is stored encrypted as
   soon as it arrives and acknowledged, and `"finish"` hands it to Oban for
   transcription. There is no file upload. The list follows status changes
-  live over PubSub.
+  live over PubSub. Each ready (or needs-speakers) recording links to its own
+  transcript page, `AletheaWeb.SessionRecordingLive.Show`.
   """
   use AletheaWeb, :live_view
 
@@ -16,6 +17,8 @@ defmodule AletheaWeb.SessionRecordingLive.Index do
   alias Alethea.AI
   alias Alethea.ClinicalRecord
   alias Alethea.ClinicalRecord.SessionRecordings
+
+  import AletheaWeb.SessionRecordingLive.Components
 
   @impl true
   # Rendered inside a tab of the patient view (`AletheaWeb.DashboardLive`).
@@ -43,8 +46,8 @@ defmodule AletheaWeb.SessionRecordingLive.Index do
        |> assign(:transcription_enabled?, AI.enabled?(:ai_whisper))
        |> assign(:consent?, false)
        |> assign(:consent_form, consent_form(false))
-       |> assign(:details, %{})
        |> assign(:active_recording_ids, MapSet.new())
+       |> assign(:recording_ids, MapSet.new(recordings, & &1.id))
        |> assign(:recordings_empty?, recordings == [])
        |> stream(:recordings, recordings)}
     else
@@ -83,7 +86,7 @@ defmodule AletheaWeb.SessionRecordingLive.Index do
          :active_recording_ids,
          MapSet.put(socket.assigns.active_recording_ids, recording.id)
        )
-       |> assign(:recordings_empty?, false)
+       |> track_recording(recording)
        |> stream_insert(:recordings, recording, at: 0)}
     else
       false ->
@@ -146,58 +149,6 @@ defmodule AletheaWeb.SessionRecordingLive.Index do
 
   # ── Row actions ─────────────────────────────────────────────────────
 
-  def handle_event("show_speakers", %{"id" => id}, socket) do
-    %{current_professional: professional, patient: patient} = socket.assigns
-
-    case ClinicalRecord.session_recording_speaker_samples(professional, patient.id, id) do
-      {:ok, samples} ->
-        {:noreply, put_detail(socket, id, {:speakers, samples})}
-
-      {:error, _reason} ->
-        {:noreply, put_flash(socket, :error, "No se pudieron cargar los hablantes.")}
-    end
-  end
-
-  def handle_event("show_transcript", %{"id" => id}, socket) do
-    %{current_professional: professional, patient: patient} = socket.assigns
-
-    with {:ok, recording} <- ClinicalRecord.get_session_recording(professional, patient.id, id),
-         transcript_id when is_binary(transcript_id) <- recording.session_transcript_id,
-         {:ok, transcript} <-
-           ClinicalRecord.get_session_transcript(professional, patient.id, transcript_id) do
-      {:noreply, put_detail(socket, id, {:transcript, transcript.spans})}
-    else
-      _error -> {:noreply, put_flash(socket, :error, "No se pudo cargar la transcripción.")}
-    end
-  end
-
-  def handle_event("hide_detail", %{"id" => id}, socket) do
-    {:noreply, put_detail(socket, id, nil)}
-  end
-
-  def handle_event("assign_speakers", %{"recording_id" => id} = params, socket) do
-    %{current_professional: professional, patient: patient} = socket.assigns
-    mapping = Map.get(params, "speakers", %{})
-
-    case ClinicalRecord.assign_session_recording_speakers(professional, patient.id, id, mapping) do
-      {:ok, recording} ->
-        {:noreply,
-         socket
-         |> assign(:details, Map.delete(socket.assigns.details, recording.id))
-         |> stream_insert(:recordings, recording)
-         |> put_flash(
-           :info,
-           "Hablantes asignados. La transcripción ya forma parte de la historia clínica."
-         )}
-
-      {:error, :invalid_speaker_mapping} ->
-        {:noreply, put_flash(socket, :error, "Indicá si cada hablante sos vos o el paciente.")}
-
-      {:error, _reason} ->
-        {:noreply, put_flash(socket, :error, "No se pudieron asignar los hablantes.")}
-    end
-  end
-
   def handle_event("retry", %{"id" => id}, socket) do
     %{current_professional: professional, patient: patient} = socket.assigns
 
@@ -226,7 +177,7 @@ defmodule AletheaWeb.SessionRecordingLive.Index do
       {:ok, recording} ->
         {:noreply,
          socket
-         |> assign(:recordings_empty?, false)
+         |> track_recording(recording)
          |> stream_insert(:recordings, recording, at: 0)}
 
       {:error, _reason} ->
@@ -256,132 +207,90 @@ defmodule AletheaWeb.SessionRecordingLive.Index do
   defp chunk_error(:recording_too_long), do: "recording_too_long"
   defp chunk_error(_reason), do: "invalid_chunk"
 
-  defp put_detail(socket, id, detail) do
-    %{current_professional: professional, patient: patient} = socket.assigns
-
-    details =
-      if detail,
-        do: Map.put(socket.assigns.details, id, detail),
-        else: Map.delete(socket.assigns.details, id)
-
-    socket = assign(socket, :details, details)
-
-    case ClinicalRecord.get_session_recording(professional, patient.id, id) do
-      {:ok, recording} -> stream_insert(socket, :recordings, recording)
-      {:error, _reason} -> socket
-    end
+  defp track_recording(socket, recording) do
+    socket
+    |> assign(:recordings_empty?, false)
+    |> assign(:recording_ids, MapSet.put(socket.assigns.recording_ids, recording.id))
   end
 
   defp consent_form(confirmed?),
     do: to_form(%{"confirmed" => to_string(confirmed?)}, as: "consent")
 
-  # ── View helpers ────────────────────────────────────────────────────
+  defp count_label(1), do: "1 sesión"
+  defp count_label(count), do: "#{count} sesiones"
 
-  defp status_label("recording"), do: "Grabando…"
-  defp status_label("transcribing"), do: "Transcribiendo"
-  defp status_label("needs_speakers"), do: "Falta identificar hablantes"
-  defp status_label("ready"), do: "Lista"
-  defp status_label("failed"), do: "Falló"
-
-  defp status_class("recording"), do: "pt-pill--warn"
-  defp status_class("transcribing"), do: "pt-pill--neutral"
-  defp status_class("needs_speakers"), do: "pt-pill--warn"
-  defp status_class("ready"), do: "pt-pill--ok"
-  defp status_class("failed"), do: "pt-pill--danger"
-
-  defp error_message("provider_timeout"),
-    do: "El servicio de transcripción no respondió a tiempo."
-
-  defp error_message("transcription_disabled"), do: "La transcripción no está configurada."
-  defp error_message("empty_transcript"), do: "No se detectó habla en la grabación."
-  defp error_message("empty_recording"), do: "La grabación terminó sin audio."
-
-  defp error_message("stalled"),
-    do: "La transcripción se interrumpió y no pudo completarse."
-
-  defp error_message("audio_unavailable"), do: "El audio de la grabación no estaba disponible."
-  defp error_message(_code), do: "El servicio de transcripción devolvió un error."
-
-  defp speaker_label("patient"), do: "Paciente"
-  defp speaker_label("therapist"), do: "Profesional"
-  defp speaker_label(_unknown), do: "Sesión"
-
-  defp timestamp(seconds) when is_number(seconds) do
-    total = trunc(seconds)
-    minutes = div(total, 60) |> Integer.to_string() |> String.pad_leading(2, "0")
-    secs = rem(total, 60) |> Integer.to_string() |> String.pad_leading(2, "0")
-    "#{minutes}:#{secs}"
-  end
-
-  defp format_datetime(%DateTime{} = datetime), do: Calendar.strftime(datetime, "%d/%m/%Y %H:%M")
-
-  defp format_duration(nil), do: nil
-  defp format_duration(seconds), do: timestamp(seconds)
+  # A ready recording opens its transcript; one that needs speakers opens the
+  # page where they are identified.
+  defp opens_page?(%{status: status}), do: status in ["ready", "needs_speakers"]
 
   @impl true
   def render(assigns) do
     assigns =
-      assign(assigns, :capture_enabled?, assigns.consent? and assigns.transcription_enabled?)
+      assigns
+      |> assign(:capture_enabled?, assigns.consent? and assigns.transcription_enabled?)
+      |> assign(:recordings_count, MapSet.size(assigns.recording_ids))
 
     ~H"""
-    <div class={["session-recordings", @embedded && "is-embedded"]}>
-      <div style="margin-bottom: 20px;">
+    <div class={["session-recordings rec-sessions", @embedded && "is-embedded"]}>
+      <div :if={!@embedded} class="rec-standalone-head">
         <.link
-          :if={!@embedded}
           id="back-to-dashboard-link"
           navigate={~p"/dashboard/patients/#{@patient.id}"}
-          class="button-secondary button-secondary--sm"
-          style="margin-bottom: 8px; display: inline-flex; align-items: center; gap: 4px;"
+          class="rec-back"
         >
-          <.icon name="hero-chevron-left" class="size-4" />
-          <span>Volver al dashboard</span>
+          ← Volver al dashboard
         </.link>
-        <h1 :if={!@embedded} class="pt-h1">Sesiones grabadas · {@patient.alias}</h1>
-        <p class="pt-muted">
-          Grabá la sesión desde acá. El audio se guarda cifrado mientras grabás, la transcripción se suma a la historia clínica del paciente y el audio se elimina al terminar.
-        </p>
+        <h1 class="rec-title">Sesiones grabadas · {@patient.alias}</h1>
       </div>
 
-      <div class="pt-card" style="margin-bottom: 28px;">
-        <div class="pt-card__head">
-          <span class="pt-h2">Nueva sesión</span>
-        </div>
-        <div class="pt-card__body">
-          <div
-            :if={!@transcription_enabled?}
-            id="transcription-disabled-notice"
-            class="flash flash--info"
-            style="margin-bottom: 16px;"
-          >
-            <.icon name="hero-information-circle" class="flash__icon" />
-            <div>
-              <p class="flash__title">Transcripción no configurada</p>
-              <p class="flash__msg">
-                Este entorno no tiene un servicio de transcripción configurado, así que no se pueden grabar sesiones.
-              </p>
-            </div>
-          </div>
-
-          <.form for={@consent_form} id="consent-form" phx-change="toggle_consent">
-            <.input
-              id="consent-confirmed"
-              field={@consent_form[:confirmed]}
-              type="checkbox"
-              label="El paciente dio su consentimiento para grabar la sesión"
-              disabled={!@transcription_enabled?}
-            />
-          </.form>
+      <div class="rec-sessions__columns">
+        <section aria-label="Nueva sesión" class="rec-recorder">
+          <span class="rec-recorder__eyebrow">Nueva sesión</span>
 
           <div
             id="session-recorder"
             phx-hook="SessionRecorder"
             data-enabled={to_string(@capture_enabled?)}
-            class="session-recorder"
+            class="rec-recorder__body"
           >
-            <div id="session-recorder-controls" phx-update="ignore" class="session-recorder__controls">
+            <div id="session-recorder-clock" phx-update="ignore">
+              <span class="rec-recorder__elapsed" data-recorder-elapsed>00:00</span>
+            </div>
+
+            <div
+              :if={!@transcription_enabled?}
+              id="transcription-disabled-notice"
+              class="rec-recorder__notice"
+              role="status"
+            >
+              <.icon name="hero-information-circle" class="size-5" />
+              <div>
+                <p class="rec-recorder__notice-title">Transcripción no configurada</p>
+                <p class="rec-recorder__notice-text">
+                  Este entorno no tiene un servicio de transcripción configurado, así que no se pueden grabar sesiones.
+                </p>
+              </div>
+            </div>
+
+            <.form
+              for={@consent_form}
+              id="consent-form"
+              phx-change="toggle_consent"
+              class="rec-recorder__consent"
+            >
+              <.input
+                id="consent-confirmed"
+                field={@consent_form[:confirmed]}
+                type="checkbox"
+                label="El paciente dio su consentimiento para grabar la sesión"
+                disabled={!@transcription_enabled?}
+              />
+            </.form>
+
+            <div id="session-recorder-controls" phx-update="ignore" class="rec-recorder__controls">
               <button
                 type="button"
-                class="button-primary button-primary--sm"
+                class="rec-recorder__button rec-recorder__button--primary"
                 data-recorder-action="start"
                 disabled
               >
@@ -389,7 +298,7 @@ defmodule AletheaWeb.SessionRecordingLive.Index do
               </button>
               <button
                 type="button"
-                class="button-secondary button-secondary--sm"
+                class="rec-recorder__button"
                 data-recorder-action="pause"
                 disabled
               >
@@ -397,195 +306,111 @@ defmodule AletheaWeb.SessionRecordingLive.Index do
               </button>
               <button
                 type="button"
-                class="button-secondary button-secondary--sm"
+                class="rec-recorder__button"
                 data-recorder-action="stop"
                 disabled
               >
                 Finalizar
               </button>
-              <span class="session-recorder__elapsed" data-recorder-elapsed>00:00</span>
-              <span class="pt-muted session-recorder__saved" data-recorder-saved></span>
-              <span class="pt-muted session-recorder__status" data-recorder-status></span>
+              <span class="rec-recorder__saved" data-recorder-saved></span>
+              <span class="rec-recorder__status" data-recorder-status></span>
             </div>
           </div>
-        </div>
-      </div>
 
-      <div>
-        <h2 class="pt-h2" style="margin-bottom: 14px;">Grabaciones</h2>
+          <p class="rec-recorder__note">
+            El audio se guarda cifrado mientras grabás. La transcripción se suma a la historia clínica del paciente y el audio se elimina al terminar.
+          </p>
+        </section>
 
-        <div :if={@recordings_empty?} id="session-recordings-empty" class="empty-state">
-          <.icon name="hero-chat-bubble-left-right" class="empty-state__icon" />
-          <p class="empty-state__title">Sin sesiones grabadas</p>
-          <p class="empty-state__text">Las sesiones que grabes aparecen acá.</p>
-        </div>
+        <section aria-label="Grabaciones" class="rec-history">
+          <div class="rec-history__head">
+            <h2 class="rec-h2">Grabaciones</h2>
+            <span id="session-recordings-count" class="rec-history__count">
+              {count_label(@recordings_count)}
+            </span>
+          </div>
 
-        <div
-          id="session-recordings-list"
-          phx-update="stream"
-          style="display: flex; flex-direction: column; gap: 16px;"
-        >
-          <div :for={{dom_id, recording} <- @streams.recordings} id={dom_id} class="pt-card">
-            <div
-              class="pt-card__head"
-              style="display: flex; justify-content: space-between; align-items: center; gap: 8px;"
-            >
-              <div style="display: flex; align-items: center; gap: 8px;">
-                <span class={"pt-pill " <> status_class(recording.status)}>
-                  {status_label(recording.status)}
-                </span>
-                <span :if={format_duration(recording.audio_duration_seconds)} class="pt-muted">
-                  {format_duration(recording.audio_duration_seconds)}
-                </span>
-              </div>
-              <span class="pt-eyebrow" style="margin: 0;">
-                {format_datetime(recording.recorded_at)}
-              </span>
-            </div>
+          <div :if={@recordings_empty?} id="session-recordings-empty" class="rec-empty">
+            <p class="rec-empty__title">Sin sesiones grabadas</p>
+            <p class="rec-empty__text">Las sesiones que grabes aparecen acá.</p>
+          </div>
 
-            <div class="pt-card__body">
-              <%= case recording.status do %>
-                <% "recording" -> %>
-                  <p id={"recording-live-#{recording.id}"} class="pt-muted" style="margin: 0;">
-                    <%= if MapSet.member?(@active_recording_ids, recording.id) do %>
-                      Grabando. El audio se guarda cada pocos segundos.
-                    <% else %>
-                      Grabación interrumpida: se procesará automáticamente.
-                    <% end %>
-                  </p>
-                <% "transcribing" -> %>
-                  <p class="pt-muted" style="margin: 0;">
-                    Transcribiendo la sesión. Esta lista se actualiza sola.
-                  </p>
-                <% "needs_speakers" -> %>
-                  <.speaker_form
-                    recording={recording}
-                    detail={Map.get(@details, recording.id)}
-                  />
-                <% "ready" -> %>
-                  <.transcript_view recording={recording} detail={Map.get(@details, recording.id)} />
-                <% "failed" -> %>
-                  <p id={"recording-error-#{recording.id}"} style="margin: 0;">
-                    {error_message(recording.error_code)}
-                    <%= if SessionRecordings.retryable?(recording) do %>
-                      <button
-                        type="button"
-                        id={"retry-recording-#{recording.id}"}
-                        class="button-secondary button-secondary--sm"
-                        phx-click="retry"
-                        phx-value-id={recording.id}
-                      >
-                        Reintentar
-                      </button>
-                    <% else %>
-                      <span class="pt-muted">
-                        El audio ya se eliminó, así que no se puede reintentar. Volvé a grabar la sesión.
-                      </span>
-                    <% end %>
-                  </p>
+          <div
+            id="session-recordings-panel"
+            class={["rec-history__panel", @recordings_empty? && "rec-history__panel--empty"]}
+            tabindex="0"
+            role="group"
+            aria-label="Historial de grabaciones"
+          >
+            <div id="session-recordings-list" phx-update="stream">
+              <%= for {dom_id, recording} <- @streams.recordings do %>
+                <%= if opens_page?(recording) do %>
+                  <.link
+                    id={dom_id}
+                    navigate={~p"/patients/#{@patient.id}/sessions/#{recording.id}"}
+                    class="rec-row rec-row--link"
+                  >
+                    <span class="rec-row__date">{format_datetime(recording.recorded_at)}</span>
+                    <span class="rec-row__detail">
+                      {if recording.status == "ready",
+                        do: minutes(recording.audio_duration_seconds),
+                        else: "Se detectaron varias voces."}
+                    </span>
+                    <.status_pill status={recording.status} />
+                    <.icon name="hero-chevron-right" class="size-4 rec-row__chevron" />
+                  </.link>
+                <% else %>
+                  <div id={dom_id} class="rec-row">
+                    <span class="rec-row__date">{format_datetime(recording.recorded_at)}</span>
+                    <.row_detail recording={recording} active_recording_ids={@active_recording_ids} />
+                    <.status_pill status={recording.status} />
+                    <button
+                      :if={SessionRecordings.retryable?(recording)}
+                      type="button"
+                      id={"retry-recording-#{recording.id}"}
+                      class="rec-button"
+                      phx-click="retry"
+                      phx-value-id={recording.id}
+                    >
+                      Reintentar
+                    </button>
+                  </div>
+                <% end %>
               <% end %>
             </div>
           </div>
-        </div>
+          <span :if={!@recordings_empty?} class="rec-history__hint">
+            Tocá una sesión para ver su transcripción.
+          </span>
+        </section>
       </div>
     </div>
     """
   end
 
   attr :recording, :map, required: true
-  attr :detail, :any, default: nil
+  attr :active_recording_ids, :any, required: true
 
-  defp speaker_form(assigns) do
+  defp row_detail(assigns) do
     ~H"""
-    <%= case @detail do %>
-      <% {:speakers, samples} -> %>
-        <form
-          id={"speakers-form-#{@recording.id}"}
-          phx-submit="assign_speakers"
-          class="session-speakers"
-        >
-          <input type="hidden" name="recording_id" value={@recording.id} />
-          <p class="pt-muted" style="margin-top: 0;">
-            Indicá quién habla en cada caso. Si hay más de dos voces, marcá cada una como vos o como el paciente.
-          </p>
-          <fieldset
-            :for={%{speaker: speaker, samples: lines} <- samples}
-            id={"speaker-#{@recording.id}-#{speaker}"}
-            class="session-speakers__speaker"
-          >
-            <legend class="pt-eyebrow">Hablante {speaker + 1}</legend>
-            <blockquote :for={line <- lines} class="session-speakers__sample">{line}</blockquote>
-            <div style="display: flex; gap: 16px;">
-              <label
-                :for={{value, label} <- [{"therapist", "Vos (profesional)"}, {"patient", "Paciente"}]}
-                style="display: inline-flex; align-items: center; gap: 6px; font-size: 14px;"
-              >
-                <input
-                  type="radio"
-                  id={"speaker-#{@recording.id}-#{speaker}-#{value}"}
-                  name={"speakers[#{speaker}]"}
-                  value={value}
-                  required
-                />
-                {label}
-              </label>
-            </div>
-          </fieldset>
-          <div class="form-actions" style="margin-top: 12px;">
-            <button type="submit" class="button-primary button-primary--sm">
-              Guardar hablantes
-            </button>
-          </div>
-        </form>
-      <% _ -> %>
-        <p style="margin: 0;">
-          Se detectaron varias voces. Indicá quién es quién para sumar la transcripción a la historia clínica.
-          <button
-            type="button"
-            id={"show-speakers-#{@recording.id}"}
-            class="button-primary button-primary--sm"
-            phx-click="show_speakers"
-            phx-value-id={@recording.id}
-          >
-            Identificar hablantes
-          </button>
-        </p>
-    <% end %>
-    """
-  end
-
-  attr :recording, :map, required: true
-  attr :detail, :any, default: nil
-
-  defp transcript_view(assigns) do
-    ~H"""
-    <%= case @detail do %>
-      <% {:transcript, spans} -> %>
-        <div id={"transcript-#{@recording.id}"} class="session-transcript">
-          <p :for={span <- spans} class="session-transcript__span">
-            <span class="session-transcript__time">{timestamp(span.start)}</span>
-            <strong class="session-transcript__speaker">{speaker_label(span.speaker)}</strong>
-            <span>{span.text}</span>
-          </p>
-          <button
-            type="button"
-            class="button-secondary button-secondary--sm"
-            phx-click="hide_detail"
-            phx-value-id={@recording.id}
-          >
-            Ocultar transcripción
-          </button>
-        </div>
-      <% _ -> %>
-        <button
-          type="button"
-          id={"show-transcript-#{@recording.id}"}
-          class="button-secondary button-secondary--sm"
-          phx-click="show_transcript"
-          phx-value-id={@recording.id}
-        >
-          Ver transcripción
-        </button>
+    <%= case @recording.status do %>
+      <% "recording" -> %>
+        <span id={"recording-live-#{@recording.id}"} class="rec-row__detail">
+          <%= if MapSet.member?(@active_recording_ids, @recording.id) do %>
+            Grabando. El audio se guarda cada pocos segundos.
+          <% else %>
+            Grabación interrumpida: se procesará automáticamente.
+          <% end %>
+        </span>
+      <% "transcribing" -> %>
+        <span class="rec-row__detail">Transcribiendo la sesión. Esta lista se actualiza sola.</span>
+      <% "failed" -> %>
+        <span id={"recording-error-#{@recording.id}"} class="rec-row__detail">
+          {error_message(@recording.error_code)}
+          <span :if={!SessionRecordings.retryable?(@recording)} class="rec-row__subtle">
+            El audio ya se eliminó, así que no se puede reintentar. Volvé a grabar la sesión.
+          </span>
+        </span>
     <% end %>
     """
   end
