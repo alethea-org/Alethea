@@ -93,6 +93,7 @@ defmodule AletheaWeb.ClinicalNoteLive.Index do
            ) do
         {:ok, note} ->
           note_with_body = %{note | body: trimmed_body, professional: professional}
+          notify_risk_change(socket, patient.id, risk_change)
 
           {:noreply,
            socket
@@ -134,6 +135,14 @@ defmodule AletheaWeb.ClinicalNoteLive.Index do
   defp parse_risk_change("deactivated"), do: :deactivated
   defp parse_risk_change(_), do: nil
 
+  # Inside the patient view the header is the risk signal, so the parent
+  # DashboardLive learns about the change and redraws it without a reload.
+  defp notify_risk_change(%{parent_pid: parent}, patient_id, risk_change)
+       when is_pid(parent) and risk_change in [:activated, :deactivated],
+       do: send(parent, {:patient_risk_changed, patient_id, risk_change == :activated})
+
+  defp notify_risk_change(_socket, _patient_id, _risk_change), do: :ok
+
   defp apply_risk_flag(patient, :activated), do: %{patient | urgent_intervention: true}
   defp apply_risk_flag(patient, :deactivated), do: %{patient | urgent_intervention: false}
   defp apply_risk_flag(patient, nil), do: patient
@@ -150,172 +159,129 @@ defmodule AletheaWeb.ClinicalNoteLive.Index do
   @impl true
   def render(assigns) do
     ~H"""
-    <div class={["clinical-notes-container", @embedded && "is-embedded"]}>
-      <div style="display: flex; align-items: center; justify-content: space-between; margin-bottom: 20px;">
-        <div>
-          <.link
-            :if={!@embedded}
-            id="back-to-dashboard-link"
-            navigate={~p"/dashboard/patients/#{@patient.id}"}
-            class="button-secondary button-secondary--sm"
-            style="margin-bottom: 8px; display: inline-flex; align-items: center; gap: 4px;"
-          >
-            <.icon name="hero-chevron-left" class="size-4" />
-            <span>Volver al dashboard</span>
-          </.link>
-          <h1 :if={!@embedded} class="pt-h1">Notas clínicas · {@patient.alias}</h1>
-          <p class="pt-muted">Registro canónico de notas clínicas del paciente.</p>
-        </div>
+    <section
+      aria-label="Notas clínicas"
+      class={["clinical-notes-container rec-notes", @embedded && "is-embedded"]}
+    >
+      <.link
+        :if={!@embedded}
+        id="back-to-dashboard-link"
+        navigate={~p"/dashboard/patients/#{@patient.id}"}
+        class="rec-back"
+      >
+        ← Volver al dashboard
+      </.link>
+      <h1 :if={!@embedded} class="rec-title">Notas clínicas · {@patient.alias}</h1>
+
+      <div class="rec-notes__head">
+        <h2 class="rec-h2">Notas clínicas</h2>
         <span
+          :if={!@embedded}
           id="patient-risk-status"
-          class={["status-pill", @patient.urgent_intervention && "status-pill--risk"]}
+          class={[
+            "rec-pill",
+            if(@patient.urgent_intervention, do: "rec-pill--danger", else: "rec-pill--ok")
+          ]}
         >
-          <span class={[
-            "status-dot",
-            if(@patient.urgent_intervention, do: "status-dot--risk", else: "status-dot--ok")
-          ]}>
-          </span>
           {if @patient.urgent_intervention, do: "Riesgo activo", else: "Sin riesgo activo"}
         </span>
       </div>
 
-      <%!-- Card de Creación de Nota --%>
-      <div class="pt-card" style="margin-bottom: 28px;">
-        <div class="pt-card__head">
-          <span class="pt-h2">Nueva nota clínica</span>
-        </div>
-        <div class="pt-card__body">
-          <div
-            id="immutability-notice"
-            class="flash flash--info"
-            style="margin-bottom: 16px;"
+      <.form for={@form} id="clinical-note-form" phx-submit="save_note" class="rec-note-form">
+        <.input
+          id="clinical-note-body-input"
+          field={@form[:body]}
+          type="textarea"
+          label="Nueva nota clínica"
+          placeholder="Describí las observaciones clínicas, evolución o aspectos relevantes..."
+          rows="4"
+          class="rec-note-form__textarea"
+        />
+        <fieldset id="risk-change-fieldset" class="rec-choices rec-note-form__risk">
+          <legend class="rec-note-form__legend">Riesgo del paciente</legend>
+          <label
+            :for={
+              {value, label} <- [
+                {"none", "Sin cambios"},
+                {"activated", "Activar riesgo"},
+                {"deactivated", "Desactivar riesgo"}
+              ]
+            }
+            for={"risk-change-#{value}"}
+            class="rec-choice"
           >
-            <.icon name="hero-exclamation-triangle" class="flash__icon" />
-            <div>
-              <p class="flash__title">Nota inmutable</p>
-              <p class="flash__msg">
-                Una vez guardada, esta nota formará parte del registro clínico permanente y no podrá ser editada ni eliminada.
-              </p>
-            </div>
-          </div>
-
-          <.form for={@form} id="clinical-note-form" phx-submit="save_note">
-            <.input
-              id="clinical-note-body-input"
-              field={@form[:body]}
-              type="textarea"
-              label="Contenido de la nota"
-              placeholder="Describí las observaciones clínicas, evolución o aspectos relevantes..."
-              rows="4"
+            <input
+              type="radio"
+              id={"risk-change-#{value}"}
+              name={@form[:risk_change].name}
+              value={value}
+              checked={@form[:risk_change].value == value}
             />
-            <fieldset id="risk-change-fieldset" style="margin-top: 12px; border: 0; padding: 0;">
-              <legend class="pt-eyebrow" style="margin-bottom: 6px;">Riesgo del paciente</legend>
-              <div style="display: flex; flex-wrap: wrap; gap: 16px;">
-                <label
-                  :for={
-                    {value, label} <- [
-                      {"none", "Sin cambios"},
-                      {"activated", "Activar riesgo"},
-                      {"deactivated", "Desactivar riesgo"}
-                    ]
-                  }
-                  for={"risk-change-#{value}"}
-                  style="display: inline-flex; align-items: center; gap: 6px; font-size: 14px;"
-                >
-                  <input
-                    type="radio"
-                    id={"risk-change-#{value}"}
-                    name={@form[:risk_change].name}
-                    value={value}
-                    checked={@form[:risk_change].value == value}
-                  />
-                  {label}
-                </label>
-              </div>
-            </fieldset>
-            <div class="form-actions" style="margin-top: 12px;">
-              <button
-                type="submit"
-                id="save-clinical-note-button"
-                class="button-primary button-primary--sm"
-              >
-                <.icon name="hero-check" class="size-4" style="margin-right: 4px;" />
-                Guardar nota clínica
-              </button>
-            </div>
-          </.form>
-        </div>
-      </div>
-
-      <%!-- Listado de Notas --%>
-      <div>
-        <h2 class="pt-h2" style="margin-bottom: 14px;">Historial de notas</h2>
-
-        <div :if={@notes_empty?} id="clinical-notes-empty" class="empty-state">
-          <.icon name="hero-chat-bubble-left-right" class="empty-state__icon" />
-          <p class="empty-state__title">Sin notas clínicas registradas</p>
-          <p class="empty-state__text">
-            Este paciente todavía no tiene notas clínicas. Utilizá el formulario superior para registrar la primera nota.
-          </p>
-        </div>
-
-        <div
-          id="clinical-notes-list"
-          class="scroll-panel"
-          phx-update="stream"
-          phx-viewport-bottom={!@notes_end? && "load_more_notes"}
-          style="display: flex; flex-direction: column; gap: 16px;"
-        >
-          <div
-            :for={{dom_id, note} <- @streams.clinical_notes}
-            id={dom_id}
-            class="pt-card"
-          >
-            <div
-              class="pt-card__head"
-              style="display: flex; justify-content: space-between; align-items: center;"
-            >
-              <div style="display: flex; align-items: center; gap: 8px;">
-                <.icon name="hero-user-circle" class="size-4 pt-muted" />
-                <strong style="font-size: 14px;">
-                  {if note.professional,
-                    do: note.professional.full_name || note.professional.email,
-                    else: "Profesional"}
-                </strong>
-                <span
-                  :if={note.risk_change}
-                  class={[
-                    "risk-change-badge status-pill",
-                    note.risk_change == "activated" && "status-pill--risk"
-                  ]}
-                >
-                  {risk_change_label(note.risk_change)}
-                </span>
-              </div>
-              <span class="pt-eyebrow" style="margin: 0;">
-                {format_datetime(note.inserted_at)}
-              </span>
-            </div>
-            <div class="pt-card__body">
-              <p style="white-space: pre-wrap; font-size: 14px; line-height: 1.6; margin: 0;">
-                {note.body}
-              </p>
-            </div>
-          </div>
-        </div>
-
-        <div :if={!@notes_end?} class="scroll-panel__more">
+            {label}
+          </label>
+        </fieldset>
+        <div class="rec-note-form__footer">
+          <span id="immutability-notice" class="rec-note-form__notice">
+            <.icon name="hero-lock-closed" class="size-4" />
+            Una vez guardada, no se puede editar ni eliminar.
+          </span>
           <button
-            type="button"
-            id="load-more-notes"
-            class="button-secondary button-secondary--sm"
-            phx-click="load_more_notes"
+            type="submit"
+            id="save-clinical-note-button"
+            class="rec-button rec-button--primary"
           >
-            Cargar más
+            Guardar nota clínica
           </button>
         </div>
+      </.form>
+
+      <h3 class="rec-h3">Historial de notas</h3>
+
+      <div :if={@notes_empty?} id="clinical-notes-empty" class="rec-empty">
+        <p class="rec-empty__title">Sin notas clínicas registradas</p>
+        <p class="rec-empty__text">
+          Este paciente todavía no tiene notas clínicas. Utilizá el formulario superior para registrar la primera nota.
+        </p>
       </div>
-    </div>
+
+      <div
+        id="clinical-notes-list"
+        class="scroll-panel rec-notes__list"
+        phx-update="stream"
+        phx-viewport-bottom={!@notes_end? && "load_more_notes"}
+      >
+        <article :for={{dom_id, note} <- @streams.clinical_notes} id={dom_id} class="rec-note">
+          <div class="rec-note__meta">
+            <span class="rec-note__author">
+              {if note.professional,
+                do: note.professional.full_name || note.professional.email,
+                else: "Profesional"}
+            </span>
+            <span class="rec-note__date">{format_datetime(note.inserted_at)}</span>
+            <span
+              :if={note.risk_change}
+              class={[
+                "risk-change-badge rec-pill",
+                if(note.risk_change == "activated", do: "rec-pill--danger", else: "rec-pill--ok")
+              ]}
+            >
+              {risk_change_label(note.risk_change)}
+            </span>
+          </div>
+          <p class="rec-note__body">{note.body}</p>
+        </article>
+      </div>
+
+      <button
+        :if={!@notes_end?}
+        type="button"
+        id="load-more-notes"
+        class="rec-button rec-notes__more"
+        phx-click="load_more_notes"
+      >
+        Cargar más
+      </button>
+    </section>
     """
   end
 end
