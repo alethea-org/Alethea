@@ -49,7 +49,10 @@ defmodule AletheaWeb.TargetBehaviorLive.ReviewPaginationTest do
 
   defp open_citation(conn, patient, target_behavior) do
     {:ok, view, _html} =
-      live(conn, ~p"/patients/#{patient.id}/target_behaviors/#{target_behavior.id}/review")
+      live(
+        conn,
+        ~p"/patients/#{patient.id}/target_behaviors/#{target_behavior.id}/review?paso=evidencias"
+      )
 
     view |> element("#cite-evidence-header") |> render_click()
     view
@@ -59,7 +62,7 @@ defmodule AletheaWeb.TargetBehaviorLive.ReviewPaginationTest do
     view
     |> render()
     |> LazyHTML.from_fragment()
-    |> LazyHTML.query("#evidence-source-feed .evidence-source-card")
+    |> LazyHTML.query("#evidence-source-feed-items > button")
     |> Enum.count()
   end
 
@@ -67,7 +70,7 @@ defmodule AletheaWeb.TargetBehaviorLive.ReviewPaginationTest do
     notes = insert_notes!(ctx.professional, ctx.patient, 25)
     view = open_citation(ctx.conn, ctx.patient, ctx.target_behavior)
 
-    assert has_element?(view, "#evidence-source-feed.scroll-panel")
+    assert has_element?(view, "#evidence-source-feed.fa-cite__feed")
     assert has_element?(view, "#evidence-source-feed[phx-viewport-bottom=load_more_sources]")
     assert rendered_source_count(view) == 20
     assert has_element?(view, "#evidence-source-feed", "Fuente paginada 25")
