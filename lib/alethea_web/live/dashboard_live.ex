@@ -1419,6 +1419,29 @@ defmodule AletheaWeb.DashboardLive do
     end
   end
 
+  # Sent by the embedded Historia clínica tab after a note changes the
+  # patient's risk, so the header and Mi semana's urgent list follow it.
+  def handle_info({:patient_risk_changed, patient_id, flag}, socket) do
+    case socket.assigns.selected_patient do
+      %{id: ^patient_id} = patient ->
+        patient = %{patient | urgent_intervention: flag}
+
+        critical =
+          if flag,
+            do: upsert_critical_patient(socket.assigns.critical_patients, patient),
+            else: reject_patient(socket.assigns.critical_patients, patient_id)
+
+        {:noreply,
+         socket
+         |> assign(:critical_patients, critical)
+         |> assign(:patients, upsert_dashboard_patient(socket.assigns.patients, patient))
+         |> load_patient_details(patient)}
+
+      _ ->
+        {:noreply, socket}
+    end
+  end
+
   def handle_info({:emotion_trends_updated, patient_id}, socket) do
     case socket.assigns.selected_patient do
       %{id: ^patient_id} = patient ->

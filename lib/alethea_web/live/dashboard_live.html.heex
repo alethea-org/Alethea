@@ -34,7 +34,8 @@
           <div class="rs-phead__text">
             <div class="rs-phead__title">
               <h1 class="rs-h1">{@selected_patient.alias}</h1>
-              <%= if new_patient?(@patient_stats) do %>
+              <%!-- An active risk always shows, even before the first message. --%>
+              <%= if new_patient?(@patient_stats) and not @selected_patient.urgent_intervention do %>
                 <span class="rs-pill rs-pill--neutral">Esperando primer mensaje</span>
               <% else %>
                 <span class={"rs-pill rs-pill--#{mood_tone(@mood_signal)}"}>

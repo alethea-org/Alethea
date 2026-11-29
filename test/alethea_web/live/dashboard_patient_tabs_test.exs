@@ -127,6 +127,24 @@ defmodule AletheaWeb.DashboardPatientTabsTest do
       refute has_element?(child, "#back-to-dashboard-link")
     end
 
+    test "a note that changes risk updates the patient header without a reload", %{
+      conn: conn,
+      patient: patient
+    } do
+      {:ok, view, _html} = live(conn, ~p"/dashboard/patients/#{patient.id}/notas")
+      child = find_live_child(view, "embedded-notas-#{patient.id}")
+
+      # The header is the risk signal here; the notes page drops its own pill.
+      refute has_element?(child, "#patient-risk-status")
+      refute has_element?(view, "#patient-header", "Intervención prioritaria")
+
+      submit_risk_note(child, "Ideación activa en sesión", "activated")
+      assert has_element?(view, "#patient-header", "Intervención prioritaria")
+
+      submit_risk_note(child, "Riesgo contenido", "deactivated")
+      refute has_element?(view, "#patient-header", "Intervención prioritaria")
+    end
+
     test "Sesiones grabadas and Triggers render their pages", %{conn: conn, patient: patient} do
       {:ok, view, _html} = live(conn, ~p"/dashboard/patients/#{patient.id}/sesiones")
       assert find_live_child(view, "embedded-sesiones-#{patient.id}")
@@ -546,5 +564,13 @@ defmodule AletheaWeb.DashboardPatientTabsTest do
       |> Plug.Conn.put_session(:professional_id, professional.id)
 
     %{conn: conn, professional: professional}
+  end
+
+  defp submit_risk_note(view, body, risk_change) do
+    view
+    |> form("#clinical-note-form", %{
+      "clinical_note" => %{"body" => body, "risk_change" => risk_change}
+    })
+    |> render_submit()
   end
 end

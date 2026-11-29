@@ -93,6 +93,7 @@ defmodule AletheaWeb.ClinicalNoteLive.Index do
            ) do
         {:ok, note} ->
           note_with_body = %{note | body: trimmed_body, professional: professional}
+          notify_risk_change(socket, patient.id, risk_change)
 
           {:noreply,
            socket
@@ -134,6 +135,14 @@ defmodule AletheaWeb.ClinicalNoteLive.Index do
   defp parse_risk_change("deactivated"), do: :deactivated
   defp parse_risk_change(_), do: nil
 
+  # Inside the patient view the header is the risk signal, so the parent
+  # DashboardLive learns about the change and redraws it without a reload.
+  defp notify_risk_change(%{parent_pid: parent}, patient_id, risk_change)
+       when is_pid(parent) and risk_change in [:activated, :deactivated],
+       do: send(parent, {:patient_risk_changed, patient_id, risk_change == :activated})
+
+  defp notify_risk_change(_socket, _patient_id, _risk_change), do: :ok
+
   defp apply_risk_flag(patient, :activated), do: %{patient | urgent_intervention: true}
   defp apply_risk_flag(patient, :deactivated), do: %{patient | urgent_intervention: false}
   defp apply_risk_flag(patient, nil), do: patient
@@ -167,6 +176,7 @@ defmodule AletheaWeb.ClinicalNoteLive.Index do
       <div class="rec-notes__head">
         <h2 class="rec-h2">Notas clínicas</h2>
         <span
+          :if={!@embedded}
           id="patient-risk-status"
           class={[
             "rec-pill",
