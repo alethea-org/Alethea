@@ -711,6 +711,10 @@ defmodule Alethea.Triggers do
   @doc """
   Returns an owner-scoped summary of trigger counts grouped by kind and status for a given patient.
   Aggregates counts at the database level without decrypting PHI.
+
+  There is no approval state: a non-fired trigger without an approved message
+  (a legacy row left by the old two-phase edit) cannot send, so it is counted
+  as `inactive`, never as `active`.
   """
   @spec get_trigger_summary(Accounts.Professional.t(), binary()) ::
           {:ok, map()} | {:error, :unauthorized}
@@ -726,21 +730,28 @@ defmodule Alethea.Triggers do
           select: %{
             kind: t.kind,
             total: count(t.id),
-            active: count(fragment("CASE WHEN ? = 'active' THEN 1 END", t.status)),
-            inactive: count(fragment("CASE WHEN ? = 'inactive' THEN 1 END", t.status)),
+            active:
+              count(
+                fragment(
+                  "CASE WHEN ? = 'active' AND ? IS NOT NULL THEN 1 END",
+                  t.status,
+                  t.approved_text
+                )
+              ),
+            inactive:
+              count(
+                fragment(
+                  "CASE WHEN ? = 'inactive' OR (? = 'active' AND ? IS NULL) THEN 1 END",
+                  t.status,
+                  t.status,
+                  t.approved_text
+                )
+              ),
             fired: count(fragment("CASE WHEN ? = 'fired' THEN 1 END", t.status)),
             paused_by_crisis:
               count(fragment("CASE WHEN ? = 'paused_by_crisis' THEN 1 END", t.status)),
             paused_by_delivery_failures:
-              count(fragment("CASE WHEN ? = 'paused_by_delivery_failures' THEN 1 END", t.status)),
-            needs_approval:
-              count(
-                fragment(
-                  "CASE WHEN ? IS NULL AND ? != 'fired' THEN 1 END",
-                  t.approved_text,
-                  t.status
-                )
-              )
+              count(fragment("CASE WHEN ? = 'paused_by_delivery_failures' THEN 1 END", t.status))
           }
         )
 
@@ -750,8 +761,7 @@ defmodule Alethea.Triggers do
         inactive: 0,
         fired: 0,
         paused_by_crisis: 0,
-        paused_by_delivery_failures: 0,
-        needs_approval: 0
+        paused_by_delivery_failures: 0
       }
 
       by_kind = Map.new(Repo.all(query), fn row -> {row.kind, Map.delete(row, :kind)} end)
@@ -774,8 +784,7 @@ defmodule Alethea.Triggers do
           paused_by_delivery_failures: stats.paused_by_delivery_failures
         },
         active_kind: active_kind,
-        reactive_kind: reactive_kind,
-        needs_approval: stats.needs_approval
+        reactive_kind: reactive_kind
       }
 
       {:ok, summary}
@@ -1536,6 +1545,108 @@ defmodule Alethea.Triggers do
   end
 
   @doc """
+  Saves an edit of a trigger together with the message the professional
+  reviewed for it (odd/tasks/app-redesign.md S11), in one transaction.
+
+  `attrs` carries `expected_revision` (the trigger's `approval_revision` when
+  the edit was opened), `instruction`, `approved_text` (the shown preview),
+  an optional `draft_message`, and for a reactive trigger optional
+  `condition`, `cooldown_hours` and `fire_once`. A revision moved by a
+  concurrent edit returns `{:error, :stale_revision}`; any failure rolls back
+  every change, so the trigger never ends up without an approved message.
+  Reuses `update_reactive_trigger/4`, `update_trigger_instruction/4` and
+  `reapprove_trigger/4`, keeping their audit entries, job rescheduling and
+  RAG events.
+  """
+  @spec revise_trigger(Accounts.Professional.t(), binary(), binary(), map()) ::
+          {:ok, Trigger.t()} | {:error, term()}
+  def revise_trigger(%Accounts.Professional{} = professional, patient_id, trigger_id, attrs)
+      when is_binary(patient_id) and is_binary(trigger_id) and is_map(attrs) do
+    instruction = fetch_attr(attrs, :instruction) |> to_string()
+    approved_text = fetch_attr(attrs, :approved_text) |> to_string()
+
+    with {:ok, expected_rev} <-
+           validate_positive_integer_revision(fetch_attr(attrs, :expected_revision)),
+         true <- String.trim(approved_text) != "" || {:error, :empty_approved_text},
+         {:ok, valid_patient_id} <- Ecto.UUID.cast(patient_id),
+         {:ok, valid_trigger_id} <- Ecto.UUID.cast(trigger_id),
+         %Accounts.Patient{} <-
+           Accounts.get_patient_for_professional(professional.id, valid_patient_id) do
+      Repo.transaction(fn ->
+        query =
+          from(t in Trigger,
+            where:
+              t.id == ^valid_trigger_id and t.patient_id == ^valid_patient_id and
+                is_nil(t.archived_at),
+            lock: "FOR UPDATE"
+          )
+
+        with %Trigger{} = trigger <- Repo.one(query) || {:error, :not_found},
+             true <- trigger.approval_revision == expected_rev || {:error, :stale_revision},
+             {:ok, _} <- revise_reactive_fields(professional, patient_id, trigger, attrs),
+             {:ok, updated} <-
+               update_trigger_instruction(professional, patient_id, trigger_id, instruction),
+             {:ok, revised} <-
+               reapprove_trigger(professional, patient_id, trigger_id, %{
+                 "expected_revision" => updated.approval_revision,
+                 "expected_instruction" => updated.decrypted_instruction,
+                 "approved_text" => approved_text,
+                 "draft_message" => fetch_attr(attrs, :draft_message) || approved_text
+               }),
+             :ok <- advance_revision_past(revised, expected_rev),
+             {:ok, reloaded} <- get_trigger(professional, patient_id, trigger_id) do
+          reloaded
+        else
+          {:error, reason} -> Repo.rollback(reason)
+        end
+      end)
+    else
+      :error -> {:error, :unauthorized}
+      nil -> {:error, :unauthorized}
+      {:error, reason} -> {:error, reason}
+    end
+  end
+
+  defp revise_reactive_fields(
+         professional,
+         patient_id,
+         %Trigger{kind: "reactive"} = trigger,
+         attrs
+       ) do
+    update_reactive_trigger(
+      professional,
+      patient_id,
+      trigger.id,
+      Map.take(attrs, [
+        "condition",
+        "cooldown_hours",
+        "fire_once",
+        :condition,
+        :cooldown_hours,
+        :fire_once
+      ])
+    )
+  end
+
+  defp revise_reactive_fields(_professional, _patient_id, trigger, _attrs), do: {:ok, trigger}
+
+  # Every saved revision must move `approval_revision`, so a second editor
+  # who opened the same revision is rejected as stale. Changing the
+  # instruction already bumps it; an edit that keeps the instruction (a new
+  # message, or only reactive options) would otherwise leave it in place.
+  # Moving it also makes queued deliveries of the previous message stale.
+  defp advance_revision_past(%Trigger{approval_revision: rev, id: id}, expected_rev)
+       when rev == expected_rev do
+    {1, _} =
+      from(t in Trigger, where: t.id == ^id)
+      |> Repo.update_all(inc: [approval_revision: 1])
+
+    :ok
+  end
+
+  defp advance_revision_past(_trigger, _expected_rev), do: :ok
+
+  @doc """
   Retrieves a trigger by ID for the owning professional.
   """
   @spec get_trigger(Accounts.Professional.t(), binary(), binary()) ::
@@ -1611,7 +1722,7 @@ defmodule Alethea.Triggers do
     limit = Keyword.get(opts, :limit, @default_page_size)
 
     with {:ok, valid_patient_id} <- Ecto.UUID.cast(patient_id),
-         %Accounts.Patient{} <-
+         %Accounts.Patient{} = patient <-
            Accounts.get_patient_for_professional(professional.id, valid_patient_id) do
       rows =
         TriggerFiring
@@ -1626,11 +1737,51 @@ defmodule Alethea.Triggers do
       {entries, more?} = split_page(rows, limit)
 
       {:ok,
-       %{entries: entries, more?: more?, cursor: page_cursor(entries, &{&1.fired_at, &1.id})}}
+       %{
+         entries: decrypt_firing_triggers(entries, patient),
+         more?: more?,
+         cursor: page_cursor(entries, &{&1.fired_at, &1.id})
+       }}
     else
       _ -> {:error, :unauthorized}
     end
   end
+
+  # The history shows what each firing actually sent (`sent_text`, from its
+  # delivered message) and the trigger it belongs to, so both are decrypted
+  # with the patient's DEK, unlocked once per page (audited by
+  # `Clinical.patient_dek/2`). The trigger's current text can differ from
+  # what was sent when the trigger was edited afterwards.
+  defp decrypt_firing_triggers([], _patient), do: []
+
+  defp decrypt_firing_triggers(firings, patient) do
+    case Clinical.patient_dek(patient, "trigger_firing_listing") do
+      {:ok, dek} -> Enum.map(firings, &decrypt_firing(&1, dek))
+      _ -> firings
+    end
+  end
+
+  defp decrypt_firing(%TriggerFiring{} = firing, dek) do
+    trigger =
+      case firing.trigger do
+        %Trigger{} = trigger -> decrypt_trigger_fields(trigger, dek)
+        other -> other
+      end
+
+    %{firing | trigger: trigger, sent_text: decrypt_sent_text(firing.message, dek)}
+  end
+
+  # Only an outbound message is something the trigger sent. A reactive
+  # firing points at the patient's inbound message that set it off.
+  defp decrypt_sent_text(%Message{direction: "outbound", encrypted_content: content}, dek)
+       when is_binary(content) do
+    case PatientVault.decrypt(content, dek) do
+      {:ok, text} -> text
+      _ -> nil
+    end
+  end
+
+  defp decrypt_sent_text(_message, _dek), do: nil
 
   defp firing_keyset_before(query, nil), do: query
 

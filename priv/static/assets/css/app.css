@@ -34,14 +34,18 @@ img, svg { display: block; max-width: 100%; }
   min-height: 100vh;
 }
 
-/* === Sidebar === */
+/* === Sidebar ===
+   Soft grey column (Main.dc.html): brand, the three sections and the
+   professional at the bottom. The active item is a white raised pill. */
 .app-sidebar {
-  width: 256px;
+  width: 232px;
   flex-shrink: 0;
-  background: var(--colors-canvas);
-  border-right: 1px solid var(--colors-hairline);
+  background: var(--colors-surface-soft);
+  border-right: 1px solid var(--rs-line);
   display: flex;
   flex-direction: column;
+  gap: 28px;
+  padding: 22px 14px;
   position: sticky;
   top: 0;
   height: 100vh;
@@ -53,106 +57,86 @@ img, svg { display: block; max-width: 100%; }
 .app-sidebar__header {
   display: flex;
   align-items: center;
-  gap: var(--spacing-sm);
-  height: 64px;
-  padding: 0 var(--spacing-md);
-  border-bottom: 1px solid var(--colors-hairline);
+  gap: 10px;
+  padding: 0 8px;
+  text-decoration: none;
+  color: var(--colors-ink);
   flex-shrink: 0;
 }
 
 .app-sidebar__logo {
-  width: 32px;
-  height: 32px;
-  border-radius: var(--rounded-md);
+  width: 28px;
+  height: 28px;
+  border-radius: 8px;
   background: var(--colors-primary);
-  color: var(--colors-on-primary);
   display: flex;
   align-items: center;
   justify-content: center;
   flex-shrink: 0;
 }
 /* `logo.svg` paints with `currentColor`, but it loads through `<img src>`
-   — an isolated document that never inherits the `color` above — so the
-   glyph would fall back to black on the ink tile. The filter is the only
-   way to force it white without inlining the SVG in every template. */
+   — an isolated document that never inherits `color` — so the glyph would
+   fall back to black on the ink tile. The filter forces it white. */
 .app-sidebar__logo img { filter: brightness(0) invert(1); }
 
 .app-sidebar__brand-name {
-  font-size: 15px;
-  font-weight: 500;
+  font-size: 16px;
+  font-weight: 600;
   color: var(--colors-ink);
-  letter-spacing: -0.01em;
-}
-.app-sidebar__brand-sub {
-  font-size: 10px;
-  color: var(--colors-muted);
-  font-weight: 500;
-  text-transform: uppercase;
-  letter-spacing: 0.08em;
 }
 
 /* Nav items */
-.app-sidebar__nav { padding: var(--spacing-md) var(--spacing-sm); flex: 1; }
-
-.app-sidebar__section-title {
-  font-size: 10px;
-  color: var(--colors-muted);
-  font-weight: 500;
-  text-transform: uppercase;
-  letter-spacing: 0.08em;
-  padding: 0 var(--spacing-sm);
-  margin: 0 0 var(--spacing-xs);
-}
+.app-sidebar__nav { display: flex; flex-direction: column; gap: 2px; }
 
 .app-sidebar__link {
   display: flex;
   align-items: center;
-  gap: var(--spacing-sm);
-  padding: 10px var(--spacing-sm);
+  min-height: 44px;
+  padding: 0 12px;
   border-radius: var(--rounded-md);
-  margin-bottom: 2px;
-  font-size: var(--typography-body-md-size);
-  font-weight: 500;
+  font-size: 15px;
+  font-weight: 400;
   text-decoration: none;
-  color: var(--colors-body);
-  border: 1px solid transparent;
+  color: var(--colors-muted);
 }
+.app-sidebar__link:hover { color: var(--colors-ink); }
 .app-sidebar__link--active {
-  background: var(--colors-surface-soft);
+  background: var(--colors-canvas);
+  box-shadow: 0 1px 2px rgba(24, 29, 38, 0.08), 0 0 0 1px var(--rs-line);
   color: var(--colors-ink);
-  border-color: var(--colors-hairline);
+  font-weight: 500;
 }
 
-/* User footer */
-.app-sidebar__footer {
-  padding: var(--spacing-sm);
-  border-top: 1px solid var(--colors-hairline);
-  flex-shrink: 0;
-}
+/* The professional, at the bottom */
+.app-sidebar__footer { margin-top: auto; flex-shrink: 0; }
 .app-sidebar__user {
   display: flex;
   align-items: center;
-  gap: var(--spacing-sm);
-  padding: 10px;
-  border-radius: var(--rounded-md);
-  background: var(--colors-surface-soft);
-  border: 1px solid var(--colors-hairline);
+  gap: 10px;
+  padding: 8px;
 }
 .app-sidebar__avatar {
-  width: 34px;
-  height: 34px;
+  width: 32px;
+  height: 32px;
   border-radius: var(--rounded-full);
   background: var(--colors-primary);
   display: flex;
   align-items: center;
   justify-content: center;
   flex-shrink: 0;
-  font-size: 11px;
-  font-weight: 500;
+  font-size: 12px;
+  font-weight: 600;
   color: var(--colors-on-primary);
 }
+.app-sidebar__user-meta {
+  min-width: 0;
+  flex: 1;
+  display: flex;
+  flex-direction: column;
+  gap: 1px;
+}
 .app-sidebar__user-name {
-  font-size: 13px;
+  font-size: 14px;
   font-weight: 500;
   color: var(--colors-ink);
   white-space: nowrap;
@@ -160,11 +144,8 @@ img, svg { display: block; max-width: 100%; }
   text-overflow: ellipsis;
 }
 .app-sidebar__user-role {
-  font-size: 10px;
-  color: var(--colors-muted);
-  font-weight: 400;
-  text-transform: uppercase;
-  letter-spacing: 0.06em;
+  font-size: 12px;
+  color: var(--rs-muted-soft);
 }
 .app-sidebar__logout {
   color: var(--colors-muted);
@@ -174,6 +155,7 @@ img, svg { display: block; max-width: 100%; }
   border-radius: var(--rounded-sm);
   flex-shrink: 0;
 }
+.app-sidebar__logout:hover { color: var(--colors-ink); }
 
 /* Sidebar overlay (mobile only) */
 .sidebar-overlay {
@@ -204,10 +186,10 @@ img, svg { display: block; max-width: 100%; }
 }
 
 .app-topbar {
-  height: 64px;
+  display: none;
+  height: 56px;
   background: var(--colors-canvas);
   border-bottom: 1px solid var(--colors-hairline);
-  display: flex;
   align-items: center;
   padding: 0 var(--spacing-lg);
   gap: var(--spacing-sm);
@@ -216,26 +198,15 @@ img, svg { display: block; max-width: 100%; }
   z-index: 20;
   flex-shrink: 0;
 }
-.app-topbar__spacer { flex: 1; }
-
-.app-topbar__avatar {
-  width: 34px;
-  height: 34px;
-  border-radius: var(--rounded-full);
-  background: var(--colors-primary);
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  font-size: 11px;
-  font-weight: 500;
-  color: var(--colors-on-primary);
-  cursor: pointer;
-  border: none;
+.app-topbar__brand {
+  font-size: 16px;
+  font-weight: 600;
+  color: var(--colors-ink);
 }
 
 .app-content {
   flex: 1;
-  padding: var(--spacing-xl) var(--spacing-lg) var(--spacing-xxl);
+  padding: var(--spacing-xl) var(--spacing-xxl) 64px;
   background: var(--colors-canvas);
   overflow-x: hidden;
 }
@@ -254,6 +225,7 @@ img, svg { display: block; max-width: 100%; }
     height: 100%;
   }
 
+  .app-topbar { display: flex; }
   .app-shell--sidebar-open .app-sidebar { transform: translateX(0); }
   .app-shell--sidebar-open .sidebar-overlay { display: block; }
   .sidebar-hamburger { display: flex; }

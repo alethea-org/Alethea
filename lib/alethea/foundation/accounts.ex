@@ -574,6 +574,27 @@ defmodule Alethea.Foundation.Accounts do
     end)
   end
 
+  @doc """
+  When each legacy patient was last invited to Telegram under the given
+  foundation professional's scope: `%{legacy_patient_id => inserted_at}` of
+  the newest auth code an invite minted. Patients never invited are absent.
+  One query; reads no code values.
+  """
+  @spec latest_invites_sent_at([binary()], Professional.t()) :: %{binary() => DateTime.t()}
+  def latest_invites_sent_at([], %Professional{}), do: %{}
+
+  def latest_invites_sent_at(legacy_patient_ids, %Professional{} = foundation_pro)
+      when is_list(legacy_patient_ids) do
+    PatientAuthCode
+    |> join(:inner, [c], p in Patient, on: p.id == c.patient_id)
+    |> where([_c, p], p.legacy_patient_id in ^legacy_patient_ids)
+    |> where([_c, p], p.professional_id == ^foundation_pro.id)
+    |> group_by([_c, p], p.legacy_patient_id)
+    |> select([c, p], {p.legacy_patient_id, max(c.inserted_at)})
+    |> Repo.all()
+    |> Map.new()
+  end
+
   # Resolves the legacy professional whose email matches the
   # foundation professional's (D1: the email bridge). Returns
   # `{:error, :legacy_not_found}` when no legacy counterpart exists —

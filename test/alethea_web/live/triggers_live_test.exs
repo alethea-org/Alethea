@@ -125,70 +125,56 @@ defmodule AletheaWeb.TriggersLiveTest do
     end
   end
 
-  describe "tabs and collapsible creation forms (S7, S8)" do
-    test "tabs use the segmented review-tabs pattern and only the selected panel is displayed",
+  describe "single page and creation modal (redesign S10, S11)" do
+    test "columns and history are shown together, without sub-tabs",
          %{conn: conn, patient: patient} do
       {:ok, view, _html} = live(conn, ~p"/patients/#{patient.id}/triggers")
 
-      assert has_element?(view, "#triggers-tabs.review-tabs[role='tablist']")
-      assert has_element?(view, "#tab-active.review-tab.review-tab--active[aria-selected='true']")
-      assert has_element?(view, "#tab-reactive.review-tab[aria-selected='false']")
-      assert has_element?(view, "#tab-history.review-tab[aria-selected='false']")
-
-      assert has_element?(view, "#active-tab-panel:not([hidden])")
-      assert has_element?(view, "#reactive-tab-panel[hidden]")
-      assert has_element?(view, "#history-tab-panel[hidden]")
-
-      view |> element("#tab-reactive") |> render_click()
-
-      assert has_element?(view, "#tab-reactive.review-tab--active[aria-selected='true']")
-      refute has_element?(view, "#tab-active.review-tab--active")
-      assert has_element?(view, "#reactive-tab-panel:not([hidden])")
-      assert has_element?(view, "#active-tab-panel[hidden]")
-      assert has_element?(view, "#history-tab-panel[hidden]")
-
-      view |> element("#tab-history") |> render_click()
-
-      assert has_element?(view, "#history-tab-panel:not([hidden])")
-      assert has_element?(view, "#active-tab-panel[hidden]")
-      assert has_element?(view, "#reactive-tab-panel[hidden]")
+      refute has_element?(view, "#triggers-tabs")
+      assert has_element?(view, "#active-triggers-column")
+      assert has_element?(view, "#reactive-triggers-column")
+      assert has_element?(view, "#trigger-firings-section")
     end
 
     test "active creation form is collapsed until the new trigger button is clicked",
          %{conn: conn, patient: patient} do
       {:ok, view, _html} = live(conn, ~p"/patients/#{patient.id}/triggers")
 
-      assert has_element?(view, "#new-active-trigger-button", "Nuevo trigger activo")
+      assert has_element?(view, "#new-trigger-button", "Nuevo trigger")
       refute has_element?(view, "#trigger-form")
 
-      view |> element("#new-active-trigger-button") |> render_click()
+      view |> element("#new-trigger-button") |> render_click()
 
       assert has_element?(view, "#trigger-form")
-      refute has_element?(view, "#new-active-trigger-button")
 
-      view |> element("#cancel-new-active-trigger-button", "Cancelar") |> render_click()
+      view |> element("#cancel-trigger-modal-button", "Cancelar") |> render_click()
 
       refute has_element?(view, "#trigger-form")
-      assert has_element?(view, "#new-active-trigger-button")
+      assert has_element?(view, "#new-trigger-button")
     end
 
-    test "reactive creation form is collapsed until the new trigger button is clicked",
+    test "reactive creation form is reached through the type switch",
          %{conn: conn, patient: patient} do
       {:ok, view, _html} = live(conn, ~p"/patients/#{patient.id}/triggers")
-      view |> element("#tab-reactive") |> render_click()
-
-      assert has_element?(view, "#new-reactive-trigger-button", "Nuevo trigger reactivo")
       refute has_element?(view, "#reactive-trigger-form")
 
-      view |> element("#new-reactive-trigger-button") |> render_click()
+      view |> element("#new-trigger-button") |> render_click()
+      view |> element("#trigger-kind-reactive") |> render_click()
 
       assert has_element?(view, "#reactive-trigger-form")
-      refute has_element?(view, "#new-reactive-trigger-button")
 
-      view |> element("#cancel-new-reactive-trigger-button", "Cancelar") |> render_click()
+      view |> element("#cancel-trigger-modal-button", "Cancelar") |> render_click()
 
       refute has_element?(view, "#reactive-trigger-form")
-      assert has_element?(view, "#new-reactive-trigger-button")
+    end
+
+    test "Escape closes the modal", %{conn: conn, patient: patient} do
+      {:ok, view, _html} = live(conn, ~p"/patients/#{patient.id}/triggers")
+      view |> element("#new-trigger-button") |> render_click()
+
+      view |> element("#trigger-modal") |> render_keydown(%{"key" => "Escape"})
+
+      refute has_element?(view, "#trigger-modal")
     end
   end
 
@@ -196,16 +182,14 @@ defmodule AletheaWeb.TriggersLiveTest do
     test "renders active tab, creation form, and empty state", %{conn: conn, patient: patient} do
       {:ok, view, _html} = live(conn, ~p"/patients/#{patient.id}/triggers")
 
-      assert has_element?(view, "#tab-active")
-      assert has_element?(view, "#tab-history")
-      view |> element("#new-active-trigger-button") |> render_click()
+      view |> element("#new-trigger-button") |> render_click()
       assert has_element?(view, "#trigger-form")
       assert has_element?(view, "#trigger-instruction-input")
       assert has_element?(view, "#trigger-date-input")
       assert has_element?(view, "#trigger-time-input")
       assert has_element?(view, "#generate-preview-button")
       assert has_element?(view, "#active-triggers-empty")
-      refute has_element?(view, "#trigger-preview-card")
+      refute has_element?(view, "#trigger-preview-draft")
     end
 
     test "generates clinically neutral preview and approves it, scheduling send (S2, S6)", %{
@@ -220,7 +204,7 @@ defmodule AletheaWeb.TriggersLiveTest do
       end)
 
       {:ok, view, _html} = live(conn, ~p"/patients/#{patient.id}/triggers")
-      view |> element("#new-active-trigger-button") |> render_click()
+      view |> element("#new-trigger-button") |> render_click()
 
       future_date = Date.utc_today() |> Date.add(2) |> Date.to_iso8601()
       time = "16:30"
@@ -238,17 +222,17 @@ defmodule AletheaWeb.TriggersLiveTest do
 
       html =
         view
-        |> element("#generate-preview-button")
-        |> render_click()
+        |> form("#trigger-form")
+        |> render_submit()
 
       assert html =~ "Hola! ¿Pudiste hacer los ejercicios de respiración hoy?"
-      assert has_element?(view, "#trigger-preview-card")
       assert has_element?(view, "#trigger-preview-draft")
-      assert has_element?(view, "#approve-trigger-button")
+      assert has_element?(view, "#trigger-preview-draft")
+      assert has_element?(view, "#create-trigger-button", "Crear trigger")
 
       # 2. Approve preview (freezes server-owned draft, encrypts per patient, schedules Oban)
       view
-      |> element("#approve-trigger-button")
+      |> element("#create-trigger-button")
       |> render_click()
 
       # Assert trigger listed in active stream
@@ -262,7 +246,7 @@ defmodule AletheaWeb.TriggersLiveTest do
 
     test "displays error on past date", %{conn: conn, patient: patient} do
       {:ok, view, _html} = live(conn, ~p"/patients/#{patient.id}/triggers")
-      view |> element("#new-active-trigger-button") |> render_click()
+      view |> element("#new-trigger-button") |> render_click()
 
       past_date = Date.utc_today() |> Date.add(-1) |> Date.to_iso8601()
 
@@ -283,10 +267,10 @@ defmodule AletheaWeb.TriggersLiveTest do
         {:ok, %{draft: "Texto borrador"}}
       end)
 
-      view |> element("#generate-preview-button") |> render_click()
+      view |> form("#trigger-form") |> render_submit()
 
       # Attempt approval with past date
-      html = view |> element("#approve-trigger-button") |> render_click()
+      html = view |> element("#create-trigger-button") |> render_click()
       assert html =~ "futuro"
     end
 
@@ -299,7 +283,7 @@ defmodule AletheaWeb.TriggersLiveTest do
       end)
 
       {:ok, view, _html} = live(conn, ~p"/patients/#{patient.id}/triggers")
-      view |> element("#new-active-trigger-button") |> render_click()
+      view |> element("#new-trigger-button") |> render_click()
 
       future_date = Date.utc_today() |> Date.add(2) |> Date.to_iso8601()
 
@@ -314,11 +298,13 @@ defmodule AletheaWeb.TriggersLiveTest do
       })
       |> render_change()
 
-      view |> element("#generate-preview-button") |> render_click()
-      assert has_element?(view, "#trigger-preview-card")
+      view |> form("#trigger-form") |> render_submit()
+      assert has_element?(view, "#trigger-preview-draft")
       assert render(view) =~ "Draft para A"
 
-      # Edit instruction to Instruccion B
+      # Go back to the fields and edit instruction to Instruccion B
+      view |> element("#trigger-preview-back") |> render_click()
+
       view
       |> form("#trigger-form", %{
         "trigger" => %{
@@ -330,12 +316,14 @@ defmodule AletheaWeb.TriggersLiveTest do
       |> render_change()
 
       # Preview draft must be invalidated immediately
-      refute has_element?(view, "#trigger-preview-card")
+      refute has_element?(view, "#trigger-preview-draft")
 
-      # Attempting to approve must fail and not schedule anything
-      html = render(view)
+      # Attempting to create must fail and not schedule anything
+      html = render_click(view, "approve_trigger", %{})
+      assert html =~ "Debes generar una vista previa antes de aprobar."
       refute html =~ "Draft para A"
       refute_enqueued(worker: ActiveTriggerWorker)
+      assert Repo.aggregate(Trigger, :count) == 0
     end
 
     test "normal form submit triggers preview generation (B2)", %{conn: conn, patient: patient} do
@@ -346,7 +334,7 @@ defmodule AletheaWeb.TriggersLiveTest do
       end)
 
       {:ok, view, _html} = live(conn, ~p"/patients/#{patient.id}/triggers")
-      view |> element("#new-active-trigger-button") |> render_click()
+      view |> element("#new-trigger-button") |> render_click()
 
       future_date = Date.utc_today() |> Date.add(2) |> Date.to_iso8601()
 
@@ -361,7 +349,7 @@ defmodule AletheaWeb.TriggersLiveTest do
       })
       |> render_submit()
 
-      assert has_element?(view, "#trigger-preview-card")
+      assert has_element?(view, "#trigger-preview-draft")
       assert render(view) =~ "Draft via submit"
     end
 
@@ -376,7 +364,7 @@ defmodule AletheaWeb.TriggersLiveTest do
       end)
 
       {:ok, view, _html} = live(conn, ~p"/patients/#{patient.id}/triggers")
-      view |> element("#new-active-trigger-button") |> render_click()
+      view |> element("#new-trigger-button") |> render_click()
 
       future_date = Date.utc_today() |> Date.add(2) |> Date.to_iso8601()
 
@@ -391,7 +379,7 @@ defmodule AletheaWeb.TriggersLiveTest do
       |> render_submit()
 
       # First approve
-      view |> element("#approve-trigger-button") |> render_click()
+      view |> element("#create-trigger-button") |> render_click()
 
       # Second approve click immediately
       render_click(view, "approve_trigger", %{})
@@ -449,9 +437,6 @@ defmodule AletheaWeb.TriggersLiveTest do
 
       {:ok, view, _html} = live(conn, ~p"/patients/#{patient.id}/triggers")
 
-      # Switch to history tab
-      view |> element("#tab-history") |> render_click()
-
       assert has_element?(view, "#trigger-firings")
       assert has_element?(view, "#firing-#{firing.id}")
       assert has_element?(view, "#firing-message-link-#{firing.id}")
@@ -492,9 +477,6 @@ defmodule AletheaWeb.TriggersLiveTest do
         |> Repo.insert!()
 
       {:ok, view, _html} = live(conn, ~p"/patients/#{patient.id}/triggers")
-
-      # Switch to history tab
-      view |> element("#tab-history") |> render_click()
 
       assert has_element?(view, "#trigger-firings")
       assert has_element?(view, "#firing-#{firing.id}")
@@ -540,9 +522,6 @@ defmodule AletheaWeb.TriggersLiveTest do
         |> Repo.insert!()
 
       {:ok, view, _html} = live(conn, ~p"/patients/#{patient.id}/triggers")
-
-      # Switch to history tab
-      view |> element("#tab-history") |> render_click()
 
       assert has_element?(view, "#trigger-firings")
       assert has_element?(view, "#firing-#{firing.id}")
@@ -689,11 +668,10 @@ defmodule AletheaWeb.TriggersLiveTest do
 
       # Open LiveView on history tab: must show "En cola", NOT "Enviado"
       {:ok, view, _html} = live(conn, ~p"/patients/#{patient.id}/triggers")
-      view |> element("#tab-history") |> render_click()
 
       history_html = render(view)
       assert history_html =~ "En cola"
-      refute history_html =~ "pt-pill--sent"
+      refute history_html =~ "tg-pill--sent"
       refute history_html =~ "Enviado"
 
       # Execute TelegramOutboundWorker to deliver via Fake
@@ -702,12 +680,11 @@ defmodule AletheaWeb.TriggersLiveTest do
 
       # Refresh LiveView history: now reflects "Enviado"
       {:ok, view2, _html} = live(conn, ~p"/patients/#{patient.id}/triggers")
-      view2 |> element("#tab-history") |> render_click()
 
       updated_history_html = render(view2)
       assert updated_history_html =~ "Enviado"
-      assert updated_history_html =~ "pt-pill--sent"
-      refute updated_history_html =~ "pt-pill--queued"
+      assert updated_history_html =~ "tg-pill--sent"
+      refute updated_history_html =~ "tg-pill--queued"
 
       # Navigate to source message view
       {:ok, msg_view, _html} =
@@ -723,7 +700,7 @@ defmodule AletheaWeb.TriggersLiveTest do
     test "switching recurrence updates schedule controls in form",
          %{conn: conn, patient: patient} do
       {:ok, view, _html} = live(conn, ~p"/patients/#{patient.id}/triggers")
-      view |> element("#new-active-trigger-button") |> render_click()
+      view |> element("#new-trigger-button") |> render_click()
 
       # Initially "once"
       assert has_element?(view, "#trigger-date-input")
@@ -774,7 +751,7 @@ defmodule AletheaWeb.TriggersLiveTest do
       end)
 
       {:ok, view, _html} = live(conn, ~p"/patients/#{patient.id}/triggers")
-      view |> element("#new-active-trigger-button") |> render_click()
+      view |> element("#new-trigger-button") |> render_click()
 
       end_date = Date.utc_today() |> Date.add(14) |> Date.to_iso8601()
 
@@ -799,10 +776,10 @@ defmodule AletheaWeb.TriggersLiveTest do
       })
       |> render_change()
 
-      view |> element("#generate-preview-button") |> render_click()
-      assert has_element?(view, "#trigger-preview-card")
+      view |> form("#trigger-form") |> render_submit()
+      assert has_element?(view, "#trigger-preview-draft")
 
-      view |> element("#approve-trigger-button") |> render_click()
+      view |> element("#create-trigger-button") |> render_click()
 
       # Flash success
       html = render(view)
@@ -828,7 +805,7 @@ defmodule AletheaWeb.TriggersLiveTest do
       end)
 
       {:ok, view, _html} = live(conn, ~p"/patients/#{patient.id}/triggers")
-      view |> element("#new-active-trigger-button") |> render_click()
+      view |> element("#new-trigger-button") |> render_click()
 
       end_date = Date.utc_today() |> Date.add(30) |> Date.to_iso8601()
 
@@ -853,14 +830,14 @@ defmodule AletheaWeb.TriggersLiveTest do
       })
       |> render_change()
 
-      view |> element("#generate-preview-button") |> render_click()
-      assert has_element?(view, "#trigger-preview-card")
+      view |> form("#trigger-form") |> render_submit()
+      assert has_element?(view, "#trigger-preview-draft")
 
-      view |> element("#approve-trigger-button") |> render_click()
+      view |> element("#create-trigger-button") |> render_click()
 
       html = render(view)
       assert html =~ "Trigger programado exitosamente."
-      assert html =~ "Semanal (Lun, Mié, Vie)"
+      assert html =~ "Semanal · Lun, Mié, Vie"
       assert html =~ "Hasta:"
 
       trigger = Repo.one(Alethea.Triggers.Trigger)
@@ -877,7 +854,7 @@ defmodule AletheaWeb.TriggersLiveTest do
       end)
 
       {:ok, view, _html} = live(conn, ~p"/patients/#{patient.id}/triggers")
-      view |> element("#new-active-trigger-button") |> render_click()
+      view |> element("#new-trigger-button") |> render_click()
 
       # First switch frequency to weekly
       view
@@ -898,8 +875,8 @@ defmodule AletheaWeb.TriggersLiveTest do
       })
       |> render_change()
 
-      view |> element("#generate-preview-button") |> render_click()
-      html = view |> element("#approve-trigger-button") |> render_click()
+      view |> form("#trigger-form") |> render_submit()
+      html = view |> element("#create-trigger-button") |> render_click()
       assert html =~ "Debes seleccionar al menos un día de la semana."
     end
 

@@ -1408,6 +1408,90 @@ defmodule Alethea.Clinical do
     end
   end
 
+  @doc """
+  Per-patient counts of the patient's own (inbound) messages, in one query:
+  `%{patient_id => %{recent: n, voice: n, last_at: datetime}}`, where
+  `recent` and `voice` count the messages (and voice notes) at or after
+  `since` and `last_at` is the newest inbound message ever. A patient that
+  never wrote is absent from the map. Reads metadata only, never content.
+  """
+  @spec inbound_message_stats([binary()], DateTime.t()) :: %{
+          binary() => %{
+            recent: non_neg_integer(),
+            voice: non_neg_integer(),
+            last_at: DateTime.t()
+          }
+        }
+  def inbound_message_stats([], _since), do: %{}
+
+  def inbound_message_stats(patient_ids, %DateTime{} = since) when is_list(patient_ids) do
+    Repo.all(
+      from(m in Message,
+        where: m.patient_id in ^patient_ids and m.direction == "inbound",
+        group_by: m.patient_id,
+        select:
+          {m.patient_id,
+           %{
+             recent: filter(count(m.id), m.timestamp >= ^since),
+             voice: filter(count(m.id), m.timestamp >= ^since and m.media_type == "voice"),
+             last_at: max(m.timestamp)
+           }}
+      )
+    )
+    |> Map.new()
+  end
+
+  @doc """
+  When the patient first wrote after `from` and before `until`, or `nil`.
+  Used to show whether and how fast a patient answered a trigger. Reads
+  only message metadata (direction and timestamp), never content.
+  """
+  @spec first_inbound_between(binary(), DateTime.t(), DateTime.t()) :: DateTime.t() | nil
+  def first_inbound_between(patient_id, %DateTime{} = from, %DateTime{} = until)
+      when is_binary(patient_id) do
+    Repo.one(
+      from(m in Message,
+        where:
+          m.patient_id == ^patient_id and m.direction == "inbound" and m.timestamp > ^from and
+            m.timestamp < ^until,
+        select: min(m.timestamp)
+      )
+    )
+  end
+
+  @doc """
+  The kind (`"active"` or `"reactive"`) of the trigger that sent each of
+  the given messages: a scheduled message carries its `trigger_id`; a
+  reactive reply is the message of a reactive firing. Messages no trigger
+  sent are absent from the map.
+  """
+  @spec trigger_kinds_for_messages([binary()]) :: %{binary() => String.t()}
+  def trigger_kinds_for_messages([]), do: %{}
+
+  def trigger_kinds_for_messages(message_ids) when is_list(message_ids) do
+    scheduled =
+      Repo.all(
+        from(m in Message,
+          join: t in Triggers.Trigger,
+          on: t.id == m.trigger_id,
+          where: m.id in ^message_ids and m.direction == "outbound",
+          select: {m.id, t.kind}
+        )
+      )
+
+    fired =
+      Repo.all(
+        from(f in Triggers.TriggerFiring,
+          join: m in Message,
+          on: m.id == f.message_id,
+          where: m.id in ^message_ids and m.direction == "outbound",
+          select: {m.id, f.kind}
+        )
+      )
+
+    Map.new(fired ++ scheduled)
+  end
+
   def decrypt_message_content(%Message{} = message, dek) do
     PatientVault.decrypt(message.encrypted_content, dek)
   end

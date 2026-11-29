@@ -66,20 +66,20 @@ defmodule Alethea.Triggers.SummaryTest do
       assert summary.by_kind.active.active == 0
       assert summary.by_kind.active.inactive == 0
       assert summary.by_kind.active.fired == 0
-      assert summary.by_kind.active.needs_approval == 0
+      refute Map.has_key?(summary.by_kind.active, :needs_approval)
 
       # Reactive kind is all 0
       assert summary.by_kind.reactive.total == 0
       assert summary.by_kind.reactive.active == 0
       assert summary.by_kind.reactive.inactive == 0
       assert summary.by_kind.reactive.fired == 0
-      assert summary.by_kind.reactive.needs_approval == 0
+      refute Map.has_key?(summary.by_kind.reactive, :needs_approval)
 
       # Status counts
       assert summary.by_status.active == 0
       assert summary.by_status.inactive == 0
       assert summary.by_status.fired == 0
-      assert summary.needs_approval == 0
+      refute Map.has_key?(summary, :needs_approval)
     end
 
     test "aggregates counts accurately across active, inactive, and fired triggers", %{
@@ -97,7 +97,6 @@ defmodule Alethea.Triggers.SummaryTest do
       assert summary.by_status.active == 2
       assert summary.by_status.inactive == 1
       assert summary.by_status.fired == 1
-      assert summary.needs_approval == 0
 
       assert summary.by_kind.active.total == 4
       assert summary.by_kind.active.active == 2
@@ -107,20 +106,20 @@ defmodule Alethea.Triggers.SummaryTest do
       assert summary.by_kind.reactive.total == 0
     end
 
-    test "counts unapproved triggers under needs_approval without double-counting total", %{
-      professional: professional,
-      patient: patient
-    } do
-      # 1 active approved, 1 active unapproved
+    test "counts a legacy active trigger without approved message as inactive (no approval state)",
+         %{professional: professional, patient: patient} do
+      # 1 active approved, 1 active without approved message (legacy row)
       create_trigger!(professional, patient, %{status: "active", approved: true})
       create_trigger!(professional, patient, %{status: "active", approved: false})
 
       assert {:ok, summary} = Triggers.get_trigger_summary(professional, patient.id)
 
       assert summary.total == 2
-      assert summary.by_status.active == 2
-      assert summary.needs_approval == 1
-      assert summary.by_kind.active.needs_approval == 1
+      assert summary.by_status.active == 1
+      assert summary.by_status.inactive == 1
+      assert summary.by_kind.active.active == 1
+      assert summary.by_kind.active.inactive == 1
+      refute Map.has_key?(summary, :needs_approval)
     end
 
     test "enforces ownership: returns unauthorized for foreign professional", %{
@@ -155,11 +154,10 @@ defmodule Alethea.Triggers.SummaryTest do
           scheduled_at: future
         })
 
-      # Initial state: 1 active, 0 needs_approval
+      # Initial state: 1 active
       {:ok, s1} = Triggers.get_trigger_summary(professional, patient.id)
       assert s1.by_status.active == 1
       assert s1.by_status.inactive == 0
-      assert s1.needs_approval == 0
 
       # Deactivate: 0 active, 1 inactive
       {:ok, deactivated} =
@@ -170,9 +168,8 @@ defmodule Alethea.Triggers.SummaryTest do
       {:ok, s2} = Triggers.get_trigger_summary(professional, patient.id)
       assert s2.by_status.active == 0
       assert s2.by_status.inactive == 1
-      assert s2.needs_approval == 0
 
-      # Update instruction on inactive trigger: needs_approval becomes 1, status remains inactive
+      # Update instruction on inactive trigger: it stays counted as inactive
       {:ok, updated} =
         Triggers.update_trigger_instruction(
           professional,
@@ -185,9 +182,9 @@ defmodule Alethea.Triggers.SummaryTest do
 
       {:ok, s3} = Triggers.get_trigger_summary(professional, patient.id)
       assert s3.by_status.inactive == 1
-      assert s3.needs_approval == 1
+      assert s3.by_status.active == 0
 
-      # Reapprove: needs_approval returns to 0
+      # Reapprove: still inactive until the therapist activates it
       {:ok, reapproved} =
         Triggers.reapprove_trigger(professional, patient.id, trigger.id, %{
           expected_revision: updated.approval_revision,
@@ -198,7 +195,7 @@ defmodule Alethea.Triggers.SummaryTest do
 
       {:ok, s4} = Triggers.get_trigger_summary(professional, patient.id)
       assert s4.by_status.inactive == 1
-      assert s4.needs_approval == 0
+      assert s4.by_status.active == 0
     end
 
     test "supports get_triggers_summary/2 delegate", %{

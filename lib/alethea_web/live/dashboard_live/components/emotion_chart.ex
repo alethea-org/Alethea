@@ -1,157 +1,110 @@
 defmodule AletheaWeb.DashboardLive.Components.EmotionChart do
+  @moduledoc """
+  The 7-day emotion chart of the redesign (Main.dc.html, Patient.dc.html):
+  one stacked bar per day, from the oldest day to today, whose segments are
+  the day's average emotion scores (joy at the bottom, neutral on top).
+  Days without analysed messages render an empty track. Colors come from
+  `redesign-shell.css` (`.rs-bars__seg--*`).
+  """
   use Phoenix.Component
 
-  # SVG layout constants (viewBox "0 0 560 200")
-  @chart_left 40
-  @chart_top 10
-  @chart_bottom 170
-  @chart_w 512
-  @bar_w 10
-  @bar_gap 2
+  alias AletheaWeb.DashboardLive.Format
 
-  # The bar palette is the signature-card set, in the same pairing the
-  # `.meter__fill--*` rules use, so a trend reads the same color in the
-  # bar chart and in the emotion meters above it. SVG presentation
-  # attributes cannot resolve a CSS custom property, so the token
-  # values appear as literals here and only here.
-  @emotions [
-    {:joy, "Alegría", "#0a2e0e"},
-    {:sadness, "Tristeza", "#254fad"},
-    {:anger, "Ira", "#aa2d00"},
-    {:fear, "Miedo", "#d9a441"},
-    {:neutral, "Neutro", "#9297a0"}
+  # Top to bottom, as the prototype stacks them.
+  @stack [:neutral, :fear, :anger, :sadness, :joy]
+
+  @legend [
+    {:joy, "Alegría"},
+    {:sadness, "Tristeza"},
+    {:anger, "Enojo"},
+    {:fear, "Miedo"},
+    {:neutral, "Neutro"}
   ]
 
-  # `--colors-hairline` and `--colors-muted`, same rationale.
-  @grid_color "#dddddd"
-  @axis_color "#41454d"
+  @chip_labels %{joy: "alegría", sadness: "tristeza", anger: "enojo", fear: "miedo"}
 
-  # daily_data: list of %{date: Date.t(), joy: float, sadness: float, anger: float, fear: float, neutral: float}
+  @letters %{1 => "L", 2 => "M", 3 => "M", 4 => "J", 5 => "V", 6 => "S", 7 => "D"}
+
+  @doc "Stacked bars for the last 7 days. `compact` is the small chart of a session card."
+  attr :id, :string, required: true
   attr :daily_data, :list, default: []
+  attr :compact, :boolean, default: false
 
-  def emotion_chart(assigns) do
-    today = Date.utc_today()
-    days = for i <- 0..6, do: Date.add(today, i - 6)
-
-    data_by_date = Map.new(assigns.daily_data, fn row -> {row.date, row} end)
-
-    chart_h = @chart_bottom - @chart_top
-    group_w = @chart_w / 7.0
-    bars_total_w = length(@emotions) * @bar_w + (length(@emotions) - 1) * @bar_gap
-    group_pad = (group_w - bars_total_w) / 2.0
-
-    emotion_keys = Enum.map(@emotions, fn {k, _, _} -> k end)
-    emotion_colors = Map.new(@emotions, fn {k, _, c} -> {k, c} end)
-
-    bars =
-      for {date, day_idx} <- Enum.with_index(days),
-          {key, emo_idx} <- Enum.with_index(emotion_keys) do
-        entry = Map.get(data_by_date, date, %{})
-        score = to_float(Map.get(entry, key))
-        bar_h = if score > 0, do: max(score * chart_h, 2.0), else: 0.0
-        gx = @chart_left + day_idx * group_w
-
-        %{
-          x: Float.round(gx + group_pad + emo_idx * (@bar_w + @bar_gap), 1),
-          y: Float.round(@chart_bottom - bar_h, 1),
-          w: @bar_w,
-          h: Float.round(bar_h, 1),
-          fill: Map.get(emotion_colors, key)
-        }
-      end
-
-    day_labels =
-      for {date, idx} <- Enum.with_index(days) do
-        %{
-          x: Float.round(@chart_left + idx * group_w + group_w / 2.0, 1),
-          y: @chart_bottom + 14,
-          label: short_day(date)
-        }
-      end
-
-    assigns =
-      assigns
-      |> assign(:bars, bars)
-      |> assign(:day_labels, day_labels)
-      |> assign(:emotions, @emotions)
-      |> assign(:grid_color, @grid_color)
-      |> assign(:axis_color, @axis_color)
+  def stacked_bars(assigns) do
+    assigns = assign(assigns, :days, days(assigns.daily_data, assigns.compact))
 
     ~H"""
-    <div class="emotion-chart">
-      <svg
-        viewBox="0 0 560 200"
-        xmlns="http://www.w3.org/2000/svg"
-        style="width:100%; height:auto; display:block;"
-        aria-label="Gráfico de emociones últimos 7 días"
-      >
-        <%!-- horizontal grid lines --%>
-        <line x1="40" y1="10" x2="552" y2="10" stroke={@grid_color} stroke-width="1" />
-        <line
-          x1="40"
-          y1="90"
-          x2="552"
-          y2="90"
-          stroke={@grid_color}
-          stroke-width="1"
-          stroke-dasharray="3,3"
-        />
-        <line x1="40" y1="170" x2="552" y2="170" stroke={@grid_color} stroke-width="1" />
-
-        <%!-- y-axis labels --%>
-        <text x="34" y="13" text-anchor="end" font-size="9" fill={@axis_color}>100%</text>
-        <text x="34" y="93" text-anchor="end" font-size="9" fill={@axis_color}>50%</text>
-        <text x="34" y="173" text-anchor="end" font-size="9" fill={@axis_color}>0%</text>
-
-        <%!-- bars --%>
-        <%= for bar <- @bars do %>
-          <rect
-            x={bar.x}
-            y={bar.y}
-            width={bar.w}
-            height={bar.h}
-            fill={bar.fill}
-            rx="2"
-            opacity="0.9"
-          />
-        <% end %>
-
-        <%!-- x-axis day labels --%>
-        <%= for lbl <- @day_labels do %>
-          <text x={lbl.x} y={lbl.y} text-anchor="middle" font-size="9" fill={@axis_color}>
-            {lbl.label}
-          </text>
-        <% end %>
-      </svg>
-
-      <%!-- legend --%>
-      <div style="display:flex; flex-wrap:wrap; gap:6px 14px; margin-top:4px; padding:0 40px;">
-        <%= for {_key, label, color} <- @emotions do %>
-          <div style="display:flex; align-items:center; gap:4px;">
-            <span style={"width:10px; height:10px; border-radius:2px; background:#{color}; flex-shrink:0; display:inline-block;"}>
-            </span>
-            <span class="pta-hint">{label}</span>
+    <div
+      id={@id}
+      class={["rs-bars", @compact && "rs-bars--compact"]}
+      role="img"
+      aria-label="Proporción de emociones por día, últimos 7 días"
+    >
+      <div :for={day <- @days} class="rs-bars__day">
+        <div class={["rs-bars__stack", day.segments == [] && "rs-bars__stack--empty"]}>
+          <div
+            :for={{key, weight} <- day.segments}
+            class={"rs-bars__seg rs-bars__seg--#{key}"}
+            style={"flex: #{weight} 0 0;"}
+          >
           </div>
-        <% end %>
+        </div>
+        <span class="rs-bars__label">{day.label}</span>
       </div>
     </div>
     """
   end
 
+  @doc "The color legend under the large chart."
+  def legend(assigns) do
+    assigns = assign(assigns, :legend, @legend)
+
+    ~H"""
+    <div class="rs-legend">
+      <span :for={{key, label} <- @legend} class="rs-legend__item">
+        <span class={"rs-legend__swatch rs-bars__seg--#{key}"} aria-hidden="true"></span>{label}
+      </span>
+    </div>
+    """
+  end
+
+  @doc """
+  The emotions that weighed most over the period, strongest first, as
+  `{key, label}` (neutral left out): the chips of a session card.
+  """
+  def top_emotions(daily_data, limit \\ 3) do
+    rows = Enum.reject(daily_data, &is_nil/1)
+
+    [:anger, :fear, :sadness, :joy]
+    |> Enum.map(fn key -> {key, Enum.sum(Enum.map(rows, &to_float(Map.get(&1, key))))} end)
+    |> Enum.filter(fn {_key, total} -> total > 0 end)
+    |> Enum.sort_by(fn {_key, total} -> total end, :desc)
+    |> Enum.take(limit)
+    |> Enum.map(fn {key, _total} -> {key, Map.fetch!(@chip_labels, key)} end)
+  end
+
+  defp days(daily_data, compact?) do
+    today = Date.utc_today()
+    by_date = Map.new(daily_data, fn row -> {row.date, row} end)
+
+    for offset <- -6..0 do
+      date = Date.add(today, offset)
+      row = Map.get(by_date, date, %{})
+
+      segments =
+        @stack
+        |> Enum.map(fn key -> {key, round(to_float(Map.get(row, key)) * 100)} end)
+        |> Enum.filter(fn {_key, weight} -> weight > 0 end)
+
+      %{segments: segments, label: day_label(date, compact?)}
+    end
+  end
+
+  defp day_label(date, true), do: Map.fetch!(@letters, Date.day_of_week(date))
+  defp day_label(date, false), do: Format.short_weekday(Date.day_of_week(date))
+
   defp to_float(%Decimal{} = d), do: Decimal.to_float(d)
   defp to_float(v) when is_float(v), do: v
   defp to_float(v) when is_integer(v), do: v * 1.0
   defp to_float(_), do: 0.0
-
-  defp short_day(date) do
-    case Date.day_of_week(date) do
-      1 -> "Lun"
-      2 -> "Mar"
-      3 -> "Mié"
-      4 -> "Jue"
-      5 -> "Vie"
-      6 -> "Sáb"
-      7 -> "Dom"
-    end
-  end
 end

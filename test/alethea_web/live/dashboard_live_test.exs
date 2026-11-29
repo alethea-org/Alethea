@@ -44,9 +44,10 @@ defmodule AletheaWeb.DashboardLiveTest do
       send(view.pid, {:crisis_detected, %{patient_id: "p2", level: :high}})
 
       assert render(view) =~ "Alerta Critica: El paciente Maria Garcia ha entrado en crisis"
-      # The critical patient surfaces in the editorial triage strip
-      # as a `pta-chip pta-chip--risk` link to the patient's detail.
-      assert has_element?(view, "a.pta-chip--risk", "Maria Garcia")
+      # The critical patient surfaces as an "Intervención urgente" card
+      # linking to the patient's detail (app-redesign S3).
+      assert has_element?(view, ~s(#urgent-p2 a[href="/dashboard/patients/p2"]), "Abrir paciente")
+      assert has_element?(view, "#urgent-p2", "Maria Garcia")
     end
   end
 
@@ -98,7 +99,7 @@ defmodule AletheaWeb.DashboardLiveTest do
 
       refute has_element?(view, "#notif-#{payload.event_id}", "v1")
       refute Accounts.get_patient!(patient.id).urgent_intervention
-      refute has_element?(view, "a.pta-chip--risk", patient.alias)
+      refute has_element?(view, "#urgent-#{patient.id}")
 
       {:ok, other_professional} =
         Accounts.create_professional(%{
@@ -193,7 +194,7 @@ defmodule AletheaWeb.DashboardLiveTest do
       assert render(view) =~
                "Alerta Critica: El paciente #{legacy_patient.alias} ha entrado en crisis"
 
-      assert has_element?(view, "a.pta-chip--risk", legacy_patient.alias)
+      assert has_element?(view, "#urgent-#{legacy_patient.id}", legacy_patient.alias)
     end
 
     test "drops the alert (does not crash) when only the foundation patient_id is a UUID with no legacy_patient_id and it does not match any patients table row",
@@ -269,7 +270,7 @@ defmodule AletheaWeb.DashboardLiveTest do
       # Editorial layout renames the weekly report section to
       # "Resumen semanal" (was "Weekly Pre-Session Report" before #116).
       assert render(view) =~ "Resumen semanal"
-      assert render(view) =~ "Tendencias Emocionales"
+      assert render(view) =~ "Evolución emocional"
     end
 
     @tag :skip
@@ -305,19 +306,21 @@ defmodule AletheaWeb.DashboardLiveTest do
 
       patient = legacy_patient_fixture(professional)
       other_patient = legacy_patient_fixture(professional)
+      seed_inbound!(patient)
 
       %{patient: patient, other_patient: other_patient}
     end
 
-    test "renders a positive sub-percent trend as less than one percent", %{
-      conn: conn,
-      patient: patient
-    } do
+    # The per-emotion meters ("Tendencias Emocionales", with the "<1%"
+    # label for sub-percent trends) left the Resumen in the redesign
+    # (Patient.dc.html shows only the daily stacked bars); the trends now
+    # drive the header's mood pill, asserted below.
+    test "a predominant anger trend marks the header pill", %{conn: conn, patient: patient} do
       save_trend(patient, "anger", 0.004)
 
       {:ok, view, _html} = live(conn, ~p"/dashboard/patients/#{patient.id}")
 
-      assert has_element?(view, "#emotion-row-anger", "<1%")
+      assert has_element?(view, "#patient-header .rs-pill--danger", "Riesgo: Ira alta")
     end
 
     test "reloads the selected patient's trends after its update notification", %{
@@ -335,7 +338,7 @@ defmodule AletheaWeb.DashboardLiveTest do
         {:emotion_trends_updated, patient.id}
       )
 
-      assert has_element?(view, "#emotion-row-anger", "<1%")
+      assert has_element?(view, "#patient-header", "Riesgo: Ira alta")
     end
 
     test "does not reload trends when another patient is updated", %{
@@ -354,7 +357,7 @@ defmodule AletheaWeb.DashboardLiveTest do
         {:emotion_trends_updated, other_patient.id}
       )
 
-      refute has_element?(view, "#emotion-row-anger")
+      refute has_element?(view, "#patient-header", "Riesgo: Ira alta")
     end
 
     defp save_trend(patient, label, score) do
@@ -379,21 +382,21 @@ defmodule AletheaWeb.DashboardLiveTest do
       :ok
     end
 
-    test "triage strip is empty when no patients are critical", %{conn: conn} do
-      {:ok, _view, html} = live(conn, ~p"/dashboard")
-
-      refute html =~ "Alertas críticas"
-      refute html =~ "pta-triage"
-    end
-
-    test "triage strip surfaces a chip once a crisis PubSub event arrives", %{conn: conn} do
+    test "no urgent card when no patients are critical", %{conn: conn} do
       {:ok, view, html} = live(conn, ~p"/dashboard")
 
-      refute html =~ "Alertas críticas"
+      refute html =~ "Intervención urgente"
+      refute has_element?(view, ~s([id^="urgent-"]))
+    end
+
+    test "an urgent card appears once a crisis PubSub event arrives", %{conn: conn} do
+      {:ok, view, html} = live(conn, ~p"/dashboard")
+
+      refute html =~ "Intervención urgente"
 
       send(view.pid, {:crisis_detected, %{patient_id: "p2", level: :high}})
 
-      assert has_element?(view, "a.pta-chip--risk", "Maria Garcia")
+      assert has_element?(view, "#urgent-p2", "Maria Garcia")
     end
 
     test "primary mock patient renders populated briefing under mock mode", %{conn: conn} do
@@ -418,13 +421,19 @@ defmodule AletheaWeb.DashboardLiveTest do
       assert summary_count >= 3
       render_patch(view, ~p"/dashboard/patients/p1")
 
-      # 4. At least three emotion-trend bars rendered (each gets a unique
-      # id="emotion-row-<key>" so we count the opening `id="emotion-row-`).
-      emotion_rows = html |> String.split(~s|id="emotion-row-|) |> length() |> Kernel.-(1)
-      assert emotion_rows >= 3
+      # 4. Every one of the 7 days carries stacked emotion segments.
+      days_with_data =
+        view
+        |> element("#emotion-bars")
+        |> render()
+        |> LazyHTML.from_fragment()
+        |> LazyHTML.query(".rs-bars__stack:not(.rs-bars__stack--empty)")
+        |> Enum.count()
 
-      # 5. Daily emotion chart renders with the 7-day aria-labelled SVG.
-      assert html =~ ~s|aria-label="Gráfico de emociones últimos 7 días"|
+      assert days_with_data == 7
+
+      # 5. Daily emotion chart renders with its 7-day aria label.
+      assert html =~ ~s|aria-label="Proporción de emociones por día, últimos 7 días"|
 
       # 6. Chat history panel populates after "Descifrar conversación"
       # in the Conversación tab.
@@ -527,6 +536,10 @@ defmodule AletheaWeb.DashboardLiveTest do
           %{alias: "Paciente Real", professional_id: professional.id},
           kek
         )
+
+      # Resumen shows the report once the patient has written; a patient
+      # who never wrote sees the onboarding instead (app-redesign S6).
+      seed_inbound!(patient)
 
       %{patient: patient}
     end
@@ -683,6 +696,10 @@ defmodule AletheaWeb.DashboardLiveTest do
           %{alias: "Paciente Real", professional_id: professional.id},
           kek
         )
+
+      # Resumen shows the report once the patient has written; a patient
+      # who never wrote sees the onboarding instead (app-redesign S6).
+      seed_inbound!(patient)
 
       %{patient: patient}
     end
@@ -895,11 +912,11 @@ defmodule AletheaWeb.DashboardLiveTest do
       assert has_element?(view, "#target-behavior-status-#{saved.id}", "Guardado")
       assert has_element?(view, "#target-behavior-status-#{deleted.id}", "Eliminado legalmente")
 
+      # Each conduct card is itself the link to its review (app-redesign S12).
       for behavior <- [not_started, saved, deleted] do
         assert has_element?(
                  view,
-                 "#target-behavior-review-link-#{behavior.id}[href='/patients/#{patient.id}/target_behaviors/#{behavior.id}/review']",
-                 "Revisar análisis funcional"
+                 "#target-behavior-#{behavior.id} a#target-behavior-review-link-#{behavior.id}[href='/patients/#{patient.id}/target_behaviors/#{behavior.id}/review']"
                )
       end
 
@@ -996,6 +1013,17 @@ defmodule AletheaWeb.DashboardLiveTest do
     %{conn: log_in_professional(conn, professional), professional: professional}
   end
 
+  # A patient message, so the Resumen shows its content instead of the
+  # new-patient onboarding (app-redesign S6). Metadata only.
+  defp seed_inbound!(patient) do
+    Repo.insert!(%Alethea.Clinical.Message{
+      patient_id: patient.id,
+      direction: "inbound",
+      encrypted_content: "ciphertext",
+      timestamp: DateTime.utc_now() |> DateTime.truncate(:second)
+    })
+  end
+
   defp log_in_professional(conn, professional) do
     conn
     |> Phoenix.ConnTest.init_test_session(%{})
@@ -1017,11 +1045,11 @@ defmodule AletheaWeb.DashboardLiveTest do
       %{foundation_pro: foundation_pro, patient: patient, bot_username: "fixture_bot"}
     end
 
-    test "shows a not-connected indicator and an Invite button on the briefing body", %{
+    test "shows a not-connected indicator and an Invite button in Configuración", %{
       conn: conn,
       patient: patient
     } do
-      {:ok, view, _html} = live(conn, ~p"/dashboard/patients/#{patient.id}/journaling")
+      {:ok, view, _html} = live(conn, ~p"/dashboard/patients/#{patient.id}/configuracion")
 
       assert has_element?(view, "#tg-status-#{patient.id}", "Sin conectar")
       assert has_element?(view, "#tg-btn-#{patient.id}", "Invitar")
@@ -1046,11 +1074,12 @@ defmodule AletheaWeb.DashboardLiveTest do
       refute has_element?(view, "#tg-btn-#{patient.id}", "Regenerar")
     end
 
-    test "Journaling shows 'Conectado' by the title and no Invitar button once bound", %{
-      conn: conn,
-      patient: patient,
-      foundation_pro: foundation_pro
-    } do
+    test "the patient header says 'Telegram conectado' and Journaling offers no invite once bound",
+         %{
+           conn: conn,
+           patient: patient,
+           foundation_pro: foundation_pro
+         } do
       {:ok, _fp} =
         FoundationPatient.create_patient(foundation_pro, %{
           alias: patient.alias,
@@ -1060,8 +1089,8 @@ defmodule AletheaWeb.DashboardLiveTest do
 
       {:ok, view, _html} = live(conn, ~p"/dashboard/patients/#{patient.id}/journaling")
 
-      assert has_element?(view, "#journaling-head #tg-status-#{patient.id}", "Conectado")
-      refute has_element?(view, "#journaling-head-actions #tg-btn-#{patient.id}")
+      assert has_element?(view, "#patient-subtitle", "Telegram conectado")
+      refute has_element?(view, "#tg-btn-#{patient.id}")
     end
 
     test "R6 renders an inline invite panel with deep link, code and expiry", %{
@@ -1069,7 +1098,7 @@ defmodule AletheaWeb.DashboardLiveTest do
       patient: patient,
       foundation_pro: foundation_pro
     } do
-      {:ok, view, _html} = live(conn, ~p"/dashboard/patients/#{patient.id}/journaling")
+      {:ok, view, _html} = live(conn, ~p"/dashboard/patients/#{patient.id}/configuracion")
 
       view |> element("#tg-btn-#{patient.id}") |> render_click()
 
@@ -1130,7 +1159,7 @@ defmodule AletheaWeb.DashboardLiveTest do
     end
 
     test "R6 dismisses the panel without revoking the invite", %{conn: conn, patient: patient} do
-      {:ok, view, _html} = live(conn, ~p"/dashboard/patients/#{patient.id}/journaling")
+      {:ok, view, _html} = live(conn, ~p"/dashboard/patients/#{patient.id}/configuracion")
 
       view |> element("#tg-btn-#{patient.id}") |> render_click()
       assert has_element?(view, "#telegram-invite-panel")
@@ -1169,7 +1198,7 @@ defmodule AletheaWeb.DashboardLiveTest do
       professional: professional
     } do
       bot_config_fixture()
-      {:ok, view, _html} = live(conn, ~p"/dashboard/patients/#{patient.id}/journaling")
+      {:ok, view, _html} = live(conn, ~p"/dashboard/patients/#{patient.id}/configuracion")
 
       view |> element("#tg-btn-#{patient.id}") |> render_click()
 
@@ -1194,7 +1223,7 @@ defmodule AletheaWeb.DashboardLiveTest do
     test "shows not-connected status and renders the mock invite panel without DB writes", %{
       conn: conn
     } do
-      {:ok, view, _html} = live(conn, ~p"/dashboard/patients/p1/journaling")
+      {:ok, view, _html} = live(conn, ~p"/dashboard/patients/p1/configuracion")
 
       # Mock statuses are always not-connected (non-UUID ids, no bridge)
       assert has_element?(view, "#tg-status-p1", "Sin conectar")
@@ -1215,7 +1244,7 @@ defmodule AletheaWeb.DashboardLiveTest do
     end
 
     test "renders the invite as an accessible inline disclosure and dismisses it", %{conn: conn} do
-      {:ok, view, _html} = live(conn, ~p"/dashboard/patients/p1/journaling")
+      {:ok, view, _html} = live(conn, ~p"/dashboard/patients/p1/configuracion")
 
       view |> element("#tg-btn-p1") |> render_click()
 
@@ -1269,7 +1298,7 @@ defmodule AletheaWeb.DashboardLiveTest do
       {:ok, view, _html} = live(conn, ~p"/dashboard")
 
       # Mock p1 (Lucca) starts on Monday (day 1).
-      assert has_element?(view, ".ptc-week div.ptc-day:nth-of-type(1) a.ptc-slot", "Lucca")
+      assert has_element?(view, "#week-agenda .rs-agenda__day:nth-of-type(1) a", "Lucca")
 
       render_patch(view, ~p"/dashboard/patients/p1/configuracion")
 
@@ -1281,8 +1310,8 @@ defmodule AletheaWeb.DashboardLiveTest do
       # within the same view to see the relocated slot.
       render_patch(view, ~p"/dashboard")
 
-      assert has_element?(view, ".ptc-week div.ptc-day:nth-of-type(3) a.ptc-slot", "Lucca")
-      refute has_element?(view, ".ptc-week div.ptc-day:nth-of-type(1) a.ptc-slot", "Lucca")
+      assert has_element?(view, "#week-agenda .rs-agenda__day:nth-of-type(3) a", "Lucca")
+      refute has_element?(view, "#week-agenda .rs-agenda__day:nth-of-type(1) a", "Lucca")
     end
   end
 

@@ -24,43 +24,37 @@ defmodule AletheaWeb.Layouts do
   def app(assigns) do
     ~H"""
     <div id="app-shell" class="app-shell">
-      <%!-- ═══ SIDEBAR ═══ --%>
-      <aside id="app-sidebar" class="app-sidebar" role="navigation" aria-label="Main navigation">
-        <div class="app-sidebar__header">
-          <div class="app-sidebar__logo"><img src={~p"/images/logo.svg"} alt="" width="18" /></div>
-
-          <div>
-            <div class="app-sidebar__brand-name">Alethea</div>
-
-            <div class="app-sidebar__brand-sub">Centro de Control</div>
-          </div>
-        </div>
+      <%!-- ═══ SIDEBAR — brand, the three sections, the professional ═══ --%>
+      <aside id="app-sidebar" class="app-sidebar" role="navigation" aria-label="Principal">
+        <.link navigate={~p"/dashboard"} class="app-sidebar__header">
+          <span class="app-sidebar__logo" aria-hidden="true">
+            <img src={~p"/images/logo.svg"} alt="" width="16" />
+          </span>
+          <span class="app-sidebar__brand-name">Alethea</span>
+        </.link>
 
         <nav class="app-sidebar__nav">
-          <p class="app-sidebar__section-title">Principal</p>
-
-          <%= for item <- nav_items() do %>
-            <.link
-              navigate={item.path}
-              id={"nav-#{item.id}"}
-              class={[
-                "app-sidebar__link",
-                active?(assigns, item.view) && "app-sidebar__link--active"
-              ]}
-            >
-              <.icon name={item.icon} class="size-4" /> <span>{item.label}</span>
-            </.link>
-          <% end %>
+          <.link
+            :for={item <- nav_items()}
+            navigate={item.path}
+            id={"nav-#{item.id}"}
+            class={[
+              "app-sidebar__link",
+              nav_section(assigns) == item.section && "app-sidebar__link--active"
+            ]}
+            aria-current={nav_section(assigns) == item.section && "page"}
+          >
+            {item.label}
+          </.link>
         </nav>
 
         <div class="app-sidebar__footer">
           <div class="app-sidebar__user">
-            <div class="app-sidebar__avatar">{initials(assigns)}</div>
+            <span class="app-sidebar__avatar" aria-hidden="true">{initials(assigns)}</span>
 
-            <div style="min-width:0; flex:1; overflow:hidden;">
-              <div class="app-sidebar__user-name">{name(assigns)}</div>
-
-              <div class="app-sidebar__user-role">Psicólogo Clínico</div>
+            <div class="app-sidebar__user-meta">
+              <span class="app-sidebar__user-name">{name(assigns)}</span>
+              <span class="app-sidebar__user-role">Psicólogo clínico</span>
             </div>
 
             <.link
@@ -68,6 +62,7 @@ defmodule AletheaWeb.Layouts do
               method="delete"
               class="app-sidebar__logout"
               title="Cerrar sesión"
+              aria-label="Cerrar sesión"
             >
               <.icon name="hero-arrow-left-on-rectangle" class="size-4" />
             </.link>
@@ -83,53 +78,17 @@ defmodule AletheaWeb.Layouts do
       </div>
       <%!-- ═══ MAIN ═══ --%>
       <div class="app-main">
-        <%!-- Topbar --%>
+        <%!-- Topbar — mobile only: the sidebar already shows the professional. --%>
         <header class="app-topbar">
           <button
             type="button"
             class="sidebar-hamburger"
-            aria-label="Toggle sidebar"
+            aria-label="Abrir menú"
             phx-click={JS.toggle_class("app-shell--sidebar-open", to: "#app-shell")}
           >
             <.icon name="hero-bars-3" class="size-5" />
           </button>
-          <div class="app-topbar__spacer"></div>
-          <%!-- User dropdown — opens downward, closes on second click --%>
-          <details id="user-menu" class="app-usermenu">
-            <summary class="app-topbar__avatar app-usermenu__trigger">{initials(assigns)}</summary>
-
-            <ul id="user-menu-list" class="app-usermenu__panel">
-              <li class="app-usermenu__head">
-                <div class="app-usermenu__name">{name(assigns)}</div>
-
-                <div class="app-usermenu__email">
-                  {assigns[:current_professional] && assigns[:current_professional].email}
-                </div>
-              </li>
-
-              <li>
-                <.link navigate={~p"/dashboard"} class="app-usermenu__item">
-                  <.icon name="hero-presentation-chart-line" class="size-4" /> Dashboard
-                </.link>
-              </li>
-
-              <li>
-                <.link navigate={~p"/patients"} class="app-usermenu__item">
-                  <.icon name="hero-users" class="size-4" /> Mis Pacientes
-                </.link>
-              </li>
-
-              <li class="app-usermenu__foot">
-                <.link
-                  href={~p"/logout"}
-                  method="delete"
-                  class="app-usermenu__item app-usermenu__item--danger"
-                >
-                  <.icon name="hero-arrow-left-on-rectangle" class="size-4" /> Cerrar sesión
-                </.link>
-              </li>
-            </ul>
-          </details>
+          <span class="app-topbar__brand">Alethea</span>
         </header>
         <%!-- Page content --%>
         <main class="app-content">{@inner_content}</main>
@@ -156,36 +115,56 @@ defmodule AletheaWeb.Layouts do
 
   defp nav_items do
     [
-      %{
-        id: "dashboard",
-        label: "Dashboard",
-        path: ~p"/dashboard",
-        icon: "hero-presentation-chart-line",
-        view: AletheaWeb.DashboardLive
-      },
-      %{
-        id: "patients",
-        label: "Mis Pacientes",
-        path: ~p"/patients",
-        icon: "hero-users",
-        view: AletheaWeb.PatientLive.Index
-      },
-      %{
-        id: "settings",
-        label: "Configuración",
-        path: ~p"/settings",
-        icon: "hero-user-circle",
-        view: AletheaWeb.AccountSettingsLive
-      }
+      %{id: "week", label: "Mi semana", path: ~p"/dashboard", section: :week},
+      %{id: "patients", label: "Pacientes", path: ~p"/patients", section: :patients},
+      %{id: "settings", label: "Configuración", path: ~p"/settings", section: :settings}
     ]
   end
 
-  defp active?(assigns, view) do
-    case assigns[:socket] do
-      nil -> false
-      socket -> socket.view == view
+  # LiveViews that show one patient: "Pacientes" is their section.
+  @patient_views [
+    AletheaWeb.PatientLive.Index,
+    AletheaWeb.TargetBehaviorLive.New,
+    AletheaWeb.TargetBehaviorLive.Review,
+    AletheaWeb.ConsultationLive,
+    AletheaWeb.ClinicalNoteLive.Index,
+    AletheaWeb.SessionRecordingLive.Index,
+    AletheaWeb.TriggersLive.Index,
+    AletheaWeb.TriggersLive.MessageView
+  ]
+
+  # Which sidebar item is active. The dashboard index is "Mi semana"; a
+  # patient opened inside the dashboard, and every per-patient page,
+  # belongs to "Pacientes".
+  defp nav_section(assigns) do
+    view =
+      case assigns[:socket] do
+        %{view: view} -> view
+        _ -> nil
+      end
+
+    cond do
+      view == AletheaWeb.DashboardLive and assigns[:live_action] == :index -> :week
+      view == AletheaWeb.DashboardLive -> :patients
+      view == AletheaWeb.AccountSettingsLive -> :settings
+      view in @patient_views -> :patients
+      patient_view?(view) -> :patients
+      true -> nil
     end
   end
+
+  # Per-patient pages added under these namespaces later (for example a
+  # recording transcript) are "Pacientes" too.
+  defp patient_view?(view) when is_atom(view) and not is_nil(view) do
+    name = Atom.to_string(view)
+
+    Enum.any?(
+      ~w(TargetBehaviorLive SessionRecordingLive ClinicalNoteLive TriggersLive),
+      &String.starts_with?(name, "Elixir.AletheaWeb.#{&1}.")
+    )
+  end
+
+  defp patient_view?(_view), do: false
 
   defp name(assigns) do
     user = assigns[:current_professional]
