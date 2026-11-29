@@ -1,0 +1,686 @@
+<%!-- Paso 1 · Evidencias (odd/tasks/app-redesign.md S13, Evidencias.dc.html) --%>
+<div id="clinical-workbench" class="fa-evidence">
+  <section id="workbench-inputs-panel" class="fa-search" aria-label="Buscar evidencia">
+    <div class="fa-search__intro">
+      <div class="fa-search__heading">
+        <h2 class="fa-h2">Buscar evidencia</h2>
+        <button
+          type="button"
+          id="cite-evidence-header"
+          phx-click="open_evidence_citation"
+          class="fa-btn fa-btn--quiet"
+        >
+          Elegir de todas las fuentes
+        </button>
+      </div>
+      <p class="fa-lead">
+        Preguntá con tus palabras. Alethea busca en mensajes, notas y sesiones, y vos elegís qué sumar.
+      </p>
+    </div>
+
+    <section :if={@citation_step} id="evidence-citation-flow" class="fa-cite">
+      <div class="fa-cite__head">
+        <h3 class="fa-h3">Citar evidencia</h3>
+        <span class="fa-tag fa-tag--neutral">
+          Paso {if @citation_step == :select,
+            do: "1",
+            else: if(@citation_step == :excerpt, do: "2", else: "3")} de 3
+        </span>
+      </div>
+
+      <p :if={@citation_error} id="evidence-citation-error" class="field__error">
+        {@citation_error}
+      </p>
+
+      <div :if={@citation_step == :select} id="evidence-source-list" class="fa-cite__step">
+        <span id="evidence-source-feed-label" class="fa-label">Fuentes disponibles</span>
+
+        <p id="evidence-source-feed-description" class="fa-muted">
+          Seleccioná una fuente para citar. Cada tarjeta muestra el contenido completo y su procedencia.
+        </p>
+
+        <div
+          id="evidence-source-feed"
+          class="fa-cite__feed"
+          aria-labelledby="evidence-source-feed-label"
+          aria-describedby="evidence-source-feed-description"
+          phx-viewport-bottom={!@evidence_sources_end? && "load_more_sources"}
+        >
+          <p :if={@evidence_sources_empty?} class="fa-muted">
+            No hay notas ni mensajes disponibles para citar.
+          </p>
+
+          <div id="evidence-source-feed-items" phx-update="stream" class="fa-results">
+            <button
+              :for={{dom_id, source} <- @streams.evidence_sources}
+              type="button"
+              id={dom_id}
+              phx-click="select_evidence_source"
+              phx-value-id={source.id}
+              phx-value-kind={source.kind}
+              class={["fa-result fa-result--button", evidence_source_card_class(source)]}
+            >
+              <span class="fa-meta">
+                <span class="fa-meta__source evidence-source-card__type">
+                  {evidence_source_type_label(source)}
+                </span>
+                <span class="fa-mono evidence-source-card__date">
+                  {format_datetime(source.occurred_at)}
+                </span>
+                <span class={[
+                  "fa-tag",
+                  "evidence-source-card__provenance",
+                  provenance_class(evidence_source_provenance(source))
+                ]}>
+                  {evidence_source_provenance(source)}
+                </span>
+              </span>
+              <span class="fa-result__text evidence-source-card__content">{source.content}</span>
+            </button>
+          </div>
+        </div>
+
+        <div :if={!@evidence_sources_end?} class="fa-cite__more">
+          <button
+            type="button"
+            id="load-more-sources"
+            class="fa-btn fa-btn--quiet"
+            phx-click="load_more_sources"
+          >
+            Cargar más
+          </button>
+        </div>
+      </div>
+
+      <div
+        :if={@citation_step == :excerpt and @selected_evidence_source}
+        class="fa-cite__step"
+      >
+        <div class="fa-meta">
+          <span class="fa-meta__source">
+            {evidence_source_type_label(@selected_evidence_source)} · {format_datetime(
+              @selected_evidence_source.occurred_at
+            )}
+          </span>
+          <span class={[
+            "fa-tag",
+            provenance_class(evidence_source_provenance(@selected_evidence_source))
+          ]}>
+            {evidence_source_provenance(@selected_evidence_source)}
+          </span>
+        </div>
+
+        <p id="evidence-source-content" class="fa-result__text">
+          {@selected_evidence_source.content}
+        </p>
+
+        <.form
+          for={@citation_form}
+          id="evidence-excerpt-form"
+          phx-submit="prepare_evidence_citation"
+          class="fa-cite__form"
+        >
+          <.input
+            field={@citation_form[:excerpt]}
+            type="textarea"
+            label="Fragmento exacto"
+            placeholder="Copiá un fragmento exacto de la fuente"
+          />
+          <div class="fa-actions">
+            <button type="submit" class="fa-btn fa-btn--dark">Revisar cita</button>
+          </div>
+        </.form>
+      </div>
+
+      <div
+        :if={@citation_step == :confirm and @selected_evidence_source}
+        id="evidence-citation-confirmation"
+        class="fa-cite__step"
+      >
+        <p class="fa-strong">Verificá la cita antes de guardarla.</p>
+
+        <dl class="fa-review-table">
+          <dt>Fuente</dt>
+          <dd id="citation-confirm-source">
+            {evidence_source_type_label(@selected_evidence_source)} · {evidence_source_provenance(
+              @selected_evidence_source
+            )}
+          </dd>
+
+          <dt>Fecha</dt>
+          <dd id="citation-confirm-date">
+            {format_datetime(@selected_evidence_source.occurred_at)}
+          </dd>
+
+          <dt>Fragmento exacto</dt>
+          <dd id="citation-confirm-excerpt">{@citation_excerpt}</dd>
+
+          <dt>Destino</dt>
+          <dd id="citation-confirm-destination">
+            Conducta objetivo: {@target_behavior_description}
+          </dd>
+        </dl>
+
+        <div class="fa-actions">
+          <button
+            type="button"
+            id="confirm-evidence-citation"
+            phx-click="confirm_evidence_citation"
+            class="fa-btn fa-btn--dark"
+          >
+            Confirmar cita
+          </button>
+        </div>
+      </div>
+
+      <div class="fa-actions">
+        <button
+          type="button"
+          id="cancel-evidence-citation"
+          phx-click="cancel_evidence_citation"
+          class="fa-btn"
+        >
+          Cancelar
+        </button>
+      </div>
+    </section>
+
+    <section
+      :if={is_nil(@citation_step)}
+      id="suggested-evidence-panel"
+      class="fa-chat"
+      aria-label="Búsqueda de evidencia"
+    >
+      <%= if @search_query != "" do %>
+        <div class="fa-chat__query">
+          <p id="evidence-search-query" class="fa-bubble">{@search_query}</p>
+          <button
+            type="button"
+            id="clear-evidence-search"
+            phx-click="clear_evidence_search"
+            class="fa-link"
+            aria-label="Limpiar búsqueda"
+          >
+            Limpiar búsqueda
+          </button>
+        </div>
+
+        <.async_result :let={results} assign={@search_results}>
+          <:loading>
+            <div id="evidence-search-loading" class="fa-muted">
+              Buscando en el historial clínico…
+            </div>
+          </:loading>
+
+          <:failed :let={_reason}>
+            <div id="evidence-search-error" class="field__error">
+              No se pudieron cargar los resultados de búsqueda.
+            </div>
+          </:failed>
+
+          <div :if={results == []} id="evidence-search-empty" class="fa-empty">
+            <p class="fa-empty__title empty-state__title">No se encontraron coincidencias</p>
+            <p class="fa-muted">Probá con otras palabras o una descripción más amplia.</p>
+          </div>
+
+          <div :if={results != []} class="fa-chat__answer">
+            <span id="evidence-search-count" class="fa-label">
+              {count_label(length(results), "fragmento encontrado", "fragmentos encontrados")}
+            </span>
+
+            <div id="evidence-search-results-list" class="fa-results">
+              <article
+                :for={result <- results}
+                id={"evidence-search-result-#{result.chunk_id}"}
+                class={[
+                  "fa-result",
+                  cited_chunk?(@cited_chunk_ids, result.chunk_id) &&
+                    "fa-result--added suggested-candidate-card--cited"
+                ]}
+              >
+                <.candidate_meta
+                  candidate={result}
+                  cited={cited_chunk?(@cited_chunk_ids, result.chunk_id)}
+                  cited_id={"cited-confirmation-#{result.chunk_id}"}
+                />
+
+                <p class="fa-result__text suggested-candidate-card__content">
+                  “{result.content}”
+                </p>
+
+                <div
+                  :if={
+                    citable_candidate?(result) and
+                      not cited_chunk?(@cited_chunk_ids, result.chunk_id)
+                  }
+                  class="fa-actions"
+                >
+                  <button
+                    type="button"
+                    id={"cite-search-result-#{result.chunk_id}"}
+                    phx-click="cite_search_result"
+                    phx-value-id={result.chunk_id}
+                    class="fa-btn fa-btn--dark"
+                  >
+                    Agregar a la evidencia
+                  </button>
+                </div>
+              </article>
+            </div>
+          </div>
+        </.async_result>
+      <% else %>
+        <.async_result :let={candidates} assign={@suggested_candidates}>
+          <:loading>
+            <div id="suggested-candidates-loading" class="fa-muted">
+              Buscando fragmentos relevantes…
+            </div>
+          </:loading>
+
+          <:failed :let={_reason}>
+            <div id="suggested-candidates-error" class="field__error">
+              No se pudieron cargar las sugerencias de evidencia.
+            </div>
+          </:failed>
+
+          <div :if={candidates == []} id="suggested-candidates-empty" class="fa-empty">
+            <p class="fa-empty__title empty-state__title">No hay sugerencias disponibles</p>
+            <p class="fa-muted">
+              No se encontraron fragmentos relevantes para esta conducta objetivo.
+            </p>
+          </div>
+
+          <div :if={candidates != []} class="fa-chat__answer">
+            <span class="fa-label">
+              Evidencia potencialmente relevante · {count_label(
+                length(candidates),
+                "sugerencia",
+                "sugerencias"
+              )}
+            </span>
+
+            <div id="suggested-candidates-list" class="fa-results">
+              <article
+                :for={candidate <- candidates}
+                id={"suggested-candidate-#{candidate.chunk_id}"}
+                class="fa-result"
+              >
+                <.candidate_meta candidate={candidate} />
+
+                <%= if @trimming_candidate_id == candidate.chunk_id do %>
+                  <.form
+                    for={@trim_form}
+                    id={"trim-candidate-form-#{candidate.chunk_id}"}
+                    phx-submit="confirm_trimmed_candidate"
+                    class="fa-trim"
+                  >
+                    <.input
+                      field={@trim_form[:excerpt]}
+                      type="textarea"
+                      label="Recortar fragmento exacto"
+                      rows={3}
+                      id={"trim-candidate-excerpt-#{candidate.chunk_id}"}
+                      placeholder="Editá o recortá el fragmento exacto a citar…"
+                    />
+                    <p
+                      :if={@trim_error}
+                      id={"trim-candidate-error-#{candidate.chunk_id}"}
+                      class="field__error"
+                    >
+                      {@trim_error}
+                    </p>
+
+                    <div class="fa-actions">
+                      <button
+                        type="submit"
+                        id={"confirm-trim-candidate-#{candidate.chunk_id}"}
+                        class="fa-btn fa-btn--dark"
+                      >
+                        Confirmar cita
+                      </button>
+                      <button
+                        type="button"
+                        id={"cancel-trim-candidate-#{candidate.chunk_id}"}
+                        phx-click="cancel_trim_candidate"
+                        class="fa-btn"
+                      >
+                        Cancelar
+                      </button>
+                    </div>
+                  </.form>
+                <% else %>
+                  <p class="fa-result__text suggested-candidate-card__content">
+                    “{candidate.content}”
+                  </p>
+
+                  <div class="fa-actions">
+                    <button
+                      :if={citable_candidate?(candidate)}
+                      type="button"
+                      id={"cite-suggested-candidate-#{candidate.chunk_id}"}
+                      phx-click="cite_suggested_candidate"
+                      phx-value-id={candidate.chunk_id}
+                      class="fa-btn fa-btn--dark"
+                    >
+                      Agregar a la evidencia
+                    </button>
+                    <button
+                      :if={citable_candidate?(candidate)}
+                      type="button"
+                      id={"trim-suggested-candidate-#{candidate.chunk_id}"}
+                      phx-click="open_trim_candidate"
+                      phx-value-id={candidate.chunk_id}
+                      class="fa-btn"
+                    >
+                      Recortar
+                    </button>
+                    <button
+                      type="button"
+                      id={"dismiss-suggested-candidate-#{candidate.chunk_id}"}
+                      phx-click="dismiss_suggested_candidate"
+                      phx-value-id={candidate.chunk_id}
+                      class="fa-btn"
+                    >
+                      Descartar
+                    </button>
+                  </div>
+                <% end %>
+              </article>
+            </div>
+          </div>
+        </.async_result>
+      <% end %>
+
+      <div id="evidence-search-bar" class="fa-composer">
+        <div
+          id="evidence-search-filters"
+          class="fa-composer__filters"
+          role="group"
+          aria-label="Filtrar por tipo de fuente"
+        >
+          <button
+            :for={filter <- @search_source_filters}
+            type="button"
+            id={"evidence-search-filter-#{filter.id}"}
+            phx-click="filter_search_source"
+            phx-value-source={filter.id}
+            class={[
+              "fa-pill",
+              @search_source_filter == filter.id && "fa-pill--active filter-pill--active"
+            ]}
+            aria-pressed={to_string(@search_source_filter == filter.id)}
+          >
+            {filter.label}
+          </button>
+        </div>
+
+        <.form
+          for={@search_form}
+          id="evidence-search-form"
+          phx-change="search_evidence"
+          phx-submit="search_evidence"
+          class="fa-composer__form"
+        >
+          <label for="evidence-search-input" class="fa-sr-only">
+            Buscar en el historial clínico
+          </label>
+          <.input
+            field={@search_form[:query]}
+            type="textarea"
+            id="evidence-search-input"
+            rows="1"
+            placeholder="Buscar en el historial clínico (ej. angustia en el supermercado)…"
+            phx-debounce="400"
+            autocomplete="off"
+            class="fa-composer__input"
+          />
+          <button type="submit" class="fa-send" aria-label="Buscar">
+            <.icon name="hero-arrow-up" class="size-5" />
+          </button>
+        </.form>
+      </div>
+    </section>
+  </section>
+
+  <aside
+    id="evidence-collection-panel"
+    class="fa-collection"
+    aria-label="Evidencia de este análisis"
+  >
+    <div class="fa-collection__head">
+      <h2 class="fa-h3">Evidencia de este análisis</h2>
+      <span id="evidence-counts" class="fa-muted">
+        <span id="stat-evidence">{count_label(@evidence_count, "cita", "citas")}</span>
+        ·
+        <span id="stat-observations">
+          {count_label(@observation_count, "observación", "observaciones")}
+        </span>
+        ·
+        <span id="stat-proposals">
+          {count_label(@proposal_count, "propuesta IA", "propuestas IA")}
+        </span>
+      </span>
+    </div>
+
+    <div :if={@evidence_count == 0} id="evidence-guide" class="fa-guide">
+      <p class="fa-strong empty-state__title">Fundamentá el análisis con evidencia clínica</p>
+      <p class="fa-muted">
+        Citá un fragmento exacto de una nota o mensaje del paciente. Después podrás solicitar sugerencias de patrones sin ocultar ni reemplazar tu borrador clínico.
+      </p>
+      <button
+        type="button"
+        id="cite-evidence-guide"
+        phx-click="open_evidence_citation"
+        class="fa-btn"
+      >
+        Elegir de todas las fuentes
+      </button>
+    </div>
+
+    <ol id="review-timeline" phx-update="stream" class="fa-cited">
+      <li
+        :for={{dom_id, item} <- @streams.evidence_items}
+        id={dom_id}
+        class={[
+          "fa-cited__item review-item",
+          review_item_class(item.kind),
+          Map.get(item, :new_evidence?, false) && "review-item--new-evidence"
+        ]}
+      >
+        <%= if item.kind == :legally_deleted do %>
+          <.tombstone_text item={item} />
+        <% else %>
+          <.cited_meta item={item} />
+          <span class="fa-cited__text review-item__text">“{item.text}”</span>
+        <% end %>
+      </li>
+    </ol>
+
+    <p :if={map_size(@timeline_index) == 0} id="empty-timeline" class="fa-muted">
+      Todavía no hay entradas en esta línea de tiempo.
+    </p>
+
+    <section class="fa-collection__group" aria-labelledby="observations-title">
+      <div class="fa-collection__group-head">
+        <h3 id="observations-title" class="fa-h4">Observaciones del clínico</h3>
+        <button
+          type="button"
+          id="toggle-observation-form"
+          phx-click="toggle_observation_form"
+          aria-controls="observation-entry"
+          aria-expanded={to_string(@observation_form_open)}
+          class="fa-btn"
+        >
+          + Observación
+        </button>
+      </div>
+
+      <div :if={@observation_form_open} class="fa-note" id="observation-entry">
+        <.form for={@observation_form} id="observation-form" phx-submit="add_observation">
+          <.input
+            field={@observation_form[:body]}
+            type="textarea"
+            label="Observación (sin cita)"
+          />
+          <div class="fa-actions">
+            <button type="submit" class="fa-btn fa-btn--dark">Agregar observación</button>
+            <button
+              type="button"
+              id="cancel-observation"
+              phx-click="cancel_observation"
+              class="fa-btn"
+            >
+              Cancelar
+            </button>
+          </div>
+        </.form>
+      </div>
+
+      <ol id="observation-timeline" phx-update="stream" class="fa-cited">
+        <li
+          :for={{dom_id, item} <- @streams.observation_items}
+          id={dom_id}
+          class={["fa-cited__item review-item", review_item_class(item.kind)]}
+        >
+          <%= if item.kind == :legally_deleted do %>
+            <.tombstone_text item={item} />
+          <% else %>
+            <span class="fa-meta__source fa-meta__source--muted badge--uncited">
+              Sin cita · agregado por el clínico
+            </span>
+            <span class="fa-cited__text review-item__text">{item.text}</span>
+          <% end %>
+        </li>
+      </ol>
+
+      <div :if={@observation_count == 0} id="empty-observations" class="fa-empty">
+        <p class="fa-empty__title empty-state__title">Sin observaciones del clínico</p>
+        <p class="fa-muted">Todavía no registraste observaciones directas.</p>
+      </div>
+    </section>
+
+    <section class="fa-collection__group" aria-labelledby="proposals-title">
+      <div class="fa-collection__group-head">
+        <h3 id="proposals-title" class="fa-h4">Propuestas de IA</h3>
+        <button
+          type="button"
+          id="suggest-patterns"
+          phx-click="suggest_patterns"
+          disabled={@generation_pending or !@has_sufficient_evidence}
+          class="fa-btn"
+        >
+          {if @generation_pending, do: "Generando patrones…", else: "Sugerir patrones (IA)"}
+        </button>
+      </div>
+
+      <p
+        :if={!@has_sufficient_evidence and !@generation_pending}
+        id="ai-insufficient-evidence-hint"
+        class="fa-muted fa-small"
+      >
+        Requiere evidencia citada para sugerir patrones.
+      </p>
+
+      <p
+        :if={@evidence_count > 0 and @proposal_count == 0 and !@generation_pending}
+        id="proposals-guide"
+        class="fa-muted fa-small"
+      >
+        Ya hay evidencia citada. Pedí sugerencias de patrones para revisarlas antes de incorporarlas al borrador clínico.
+      </p>
+
+      <div :if={@proposal_count > 0} id="proposal-inbox" class="fa-muted fa-small">
+        <strong>Las propuestas de IA son provisionales.</strong>
+        Aceptarlas no modifica el análisis. Revisá y ubicá manualmente cada contenido en E/O/R/C cuando corresponda.
+      </div>
+
+      <ol id="proposal-timeline" phx-update="stream" class="fa-cited">
+        <li
+          :for={{dom_id, item} <- @streams.proposal_items}
+          id={dom_id}
+          class={[
+            "review-item",
+            review_item_class(item.kind),
+            item.kind == :ai_proposal && "fa-proposal fa-proposal--#{item.status}",
+            item.kind == :legally_deleted && "fa-cited__item"
+          ]}
+        >
+          <%= if item.kind == :legally_deleted do %>
+            <.tombstone_text item={item} />
+          <% else %>
+            <span class={[
+              "fa-proposal__status",
+              "badge--provisional",
+              "badge--status-#{item.status}"
+            ]}>
+              {proposal_status_text(item.status)}
+            </span>
+
+            <span class="fa-cited__text review-item__text">{item.text}</span>
+
+            <div
+              :if={item.status in ["pending", "edited"]}
+              class="fa-actions review-item__actions"
+            >
+              <button
+                type="button"
+                phx-click="accept_proposal"
+                phx-value-id={item.id}
+                class="fa-btn fa-btn--dark"
+              >
+                Aceptar
+              </button>
+              <button
+                :if={@editing_proposal_id != item.id}
+                type="button"
+                phx-click="start_edit_proposal"
+                phx-value-id={item.id}
+                class="fa-btn fa-btn--amber"
+              >
+                Editar
+              </button>
+              <button
+                type="button"
+                phx-click="discard_proposal"
+                phx-value-id={item.id}
+                data-confirm="¿Estás seguro de que deseas descartar esta propuesta de IA?"
+                class="fa-btn fa-btn--amber"
+              >
+                Descartar
+              </button>
+            </div>
+
+            <.form
+              :if={@editing_proposal_id == item.id}
+              for={to_form(%{"text" => item.text}, as: "proposal")}
+              id={"edit-proposal-#{item.id}"}
+              phx-submit="save_edit_proposal"
+            >
+              <input type="hidden" name="proposal_id" value={item.id} />
+              <.input
+                type="textarea"
+                name="proposal[text]"
+                value={item.text}
+                label="Editar propuesta"
+              />
+              <div class="fa-actions">
+                <button type="submit" class="fa-btn fa-btn--dark">Guardar edición</button>
+                <button type="button" phx-click="cancel_edit_proposal" class="fa-btn">
+                  Cancelar
+                </button>
+              </div>
+            </.form>
+          <% end %>
+        </li>
+      </ol>
+    </section>
+
+    <.link
+      patch={step_path(@patient_id, @target_behavior_id, :analisis)}
+      id="continue-to-analysis"
+      class="fa-btn fa-btn--dark fa-btn--block"
+    >
+      Continuar al análisis
+    </.link>
+  </aside>
+</div>

@@ -31,6 +31,11 @@ defmodule AletheaWeb.TargetBehaviorLive.Review do
   """
   use AletheaWeb, :live_view
 
+  # The two analysis steps (`?paso=evidencias` / `?paso=analisis`) live in
+  # `review/*.html.heex`; they are compiled into this module, so they share
+  # its private helpers.
+  embed_templates "review/*"
+
   alias Alethea.AI.Chains.FunctionalAnalysisDraftChain
   alias Alethea.AI.Sanitizer
   alias Alethea.ClinicalRecord
@@ -91,6 +96,7 @@ defmodule AletheaWeb.TargetBehaviorLive.Review do
         evidence_count = Enum.count(items, &(&1.kind == :consultation_evidence))
         observation_count = Enum.count(items, &(&1.kind == :clinician_observation))
         proposal_count = Enum.count(items, &(&1.kind == :ai_proposal))
+        accepted_proposal_count = Enum.count(items, &accepted_proposal?/1)
         has_sufficient_evidence = evidence_count > 0
 
         {functional_analysis_content, draft_tombstoned_at, draft_lock_version} =
@@ -130,7 +136,9 @@ defmodule AletheaWeb.TargetBehaviorLive.Review do
           |> assign(:evidence_count, evidence_count)
           |> assign(:observation_count, observation_count)
           |> assign(:proposal_count, proposal_count)
+          |> assign(:accepted_proposal_count, accepted_proposal_count)
           |> assign(:has_sufficient_evidence, has_sufficient_evidence)
+          |> assign(:step, nil)
           |> assign(:draft_status, draft_status)
           |> assign(:functional_analysis_lock_version, draft_lock_version)
           |> assign(:last_saved_functional_analysis_params, initial_content_params)
@@ -138,7 +146,6 @@ defmodule AletheaWeb.TargetBehaviorLive.Review do
           |> assign(:generation_pending, false)
           |> assign(:draft_generation_pending, false)
           |> assign(:editing_proposal_id, nil)
-          |> assign(:active_input_tab, :evidence)
           |> assign(:observation_form_open, false)
           |> assign(:citation_step, nil)
           |> stream_configure(:evidence_sources, dom_id: &"evidence-source-#{&1.id}")
@@ -186,7 +193,8 @@ defmodule AletheaWeb.TargetBehaviorLive.Review do
           |> assign(:draft_generation_token, nil)
           |> assign(:draft_generation_request_values, nil)
           |> load_suggested_candidates("all")
-          |> stream(:timeline, items)
+          |> configure_timeline_streams()
+          |> stream_timeline(items, false)
 
         {:ok, socket}
 
@@ -200,6 +208,30 @@ defmodule AletheaWeb.TargetBehaviorLive.Review do
         {:ok, redirect_to_patients(socket, reason)}
     end
   end
+
+  # `?paso=evidencias` / `?paso=analisis` picks the step. Without it the page
+  # opens on the analysis once the conduct already has one (a saved or
+  # legally deleted draft, or registered versions), otherwise on evidence.
+  @impl true
+  def handle_params(params, _uri, %{assigns: %{target_behavior_id: _id}} = socket) do
+    step = requested_step(params, socket.assigns)
+    previous_step = socket.assigns.step
+
+    socket =
+      if previous_step != nil and previous_step != step do
+        # The step's stream containers are new DOM, so the timeline is
+        # re-streamed; an in-progress citation belongs to the left step only.
+        socket
+        |> reset_citation()
+        |> load_timeline()
+      else
+        socket
+      end
+
+    {:noreply, assign(socket, :step, step)}
+  end
+
+  def handle_params(_params, _uri, socket), do: {:noreply, socket}
 
   @impl true
   def handle_event("search_evidence", %{"search" => %{"query" => query}}, socket) do
@@ -236,25 +268,6 @@ defmodule AletheaWeb.TargetBehaviorLive.Review do
   end
 
   @impl true
-  def handle_event("select_input_tab", %{"tab" => tab}, socket)
-      when tab in ["evidence", "observations", "proposals"] do
-    {:noreply, assign(socket, :active_input_tab, String.to_existing_atom(tab))}
-  end
-
-  @impl true
-  def handle_event("navigate_input_tab", %{"key" => key}, socket)
-      when key in ["ArrowLeft", "ArrowRight"] do
-    next_tab = adjacent_input_tab(socket.assigns.active_input_tab, key)
-
-    {:noreply,
-     socket
-     |> assign(:active_input_tab, next_tab)
-     |> push_event("focus_input_tab", %{id: input_tab_id(next_tab)})}
-  end
-
-  def handle_event("navigate_input_tab", _params, socket), do: {:noreply, socket}
-
-  @impl true
   def handle_event("toggle_observation_form", _params, socket) do
     {:noreply, assign(socket, :observation_form_open, !socket.assigns.observation_form_open)}
   end
@@ -284,7 +297,6 @@ defmodule AletheaWeb.TargetBehaviorLive.Review do
          socket
          |> assign(:observation_form, to_form(%{"body" => ""}, as: "observation"))
          |> assign(:observation_form_open, false)
-         |> assign(:active_input_tab, :observations)
          |> load_timeline()
          |> put_flash(:info, "Observación clínica agregada.")}
 
@@ -1171,6 +1183,28 @@ defmodule AletheaWeb.TargetBehaviorLive.Review do
     end
   end
 
+  # "Nuevo análisis" in the evolution timeline: the continue-from-version
+  # flow applied to the latest registered version. It reuses the exact
+  # selection and continuation handlers, so every guard and the replacement
+  # confirmation stay in force.
+  @impl true
+  def handle_event("start_new_analysis", _params, socket) do
+    case latest_version_summary(socket.assigns.version_summaries) do
+      nil ->
+        {:noreply, socket}
+
+      latest ->
+        case handle_event("select_functional_analysis_version", %{"id" => latest.id}, socket) do
+          {:noreply, %{assigns: %{selected_version: %FunctionalAnalysisVersion{id: id}}} = socket}
+          when id == latest.id ->
+            handle_event("request_continue_from_version", %{}, socket)
+
+          other ->
+            other
+        end
+    end
+  end
+
   @impl true
   def handle_event("request_continue_from_version", _params, socket) do
     case continuation_blocker(socket.assigns) do
@@ -1474,9 +1508,10 @@ defmodule AletheaWeb.TargetBehaviorLive.Review do
       |> assign(:evidence_count, evidence_count)
       |> assign(:observation_count, observation_count)
       |> assign(:proposal_count, proposal_count)
+      |> assign(:accepted_proposal_count, Enum.count(annotated_items, &accepted_proposal?/1))
       |> assign(:has_sufficient_evidence, evidence_count > 0)
       |> assign(:timeline_index, timeline_index(annotated_items))
-      |> stream(:timeline, annotated_items, reset: true)
+      |> stream_timeline(annotated_items, true)
     else
       # Access or the target behavior itself is gone since mount, or decryption
       # failed: fail closed and leave rather than keep the previous (now stale)
@@ -1561,26 +1596,6 @@ defmodule AletheaWeb.TargetBehaviorLive.Review do
       {:error, :not_found} -> {:noreply, redirect_to_patients(socket, :not_found)}
     end
   end
-
-  defp version_option_label(version) do
-    author =
-      case version.professional do
-        %{full_name: full_name, email: email} -> full_name || email
-        _other -> nil
-      end
-
-    "Versión #{version.version_number} · #{format_datetime(version.inserted_at)} · #{author} · #{truncate_note(version.change_note)}"
-  end
-
-  defp truncate_note(note) when is_binary(note) do
-    if String.length(note) > 60 do
-      String.slice(note, 0, 57) <> "…"
-    else
-      note
-    end
-  end
-
-  defp truncate_note(_note), do: ""
 
   defp version_view_field_id(field),
     do: "functional-analysis-version-view-#{String.replace(Atom.to_string(field), "_", "-")}"
@@ -1761,6 +1776,59 @@ defmodule AletheaWeb.TargetBehaviorLive.Review do
   end
 
   defp timeline_index(items), do: Map.new(items, &{&1.id, &1})
+
+  # The timeline is split into one stream per kind, so each step can place
+  # cited evidence, observations and AI proposals in their own section. A
+  # tombstone goes to the stream of the kind it replaced. Every stream keeps
+  # the `timeline-<id>` DOM id.
+  @timeline_streams [:evidence_items, :observation_items, :proposal_items]
+
+  defp configure_timeline_streams(socket) do
+    Enum.reduce(@timeline_streams, socket, fn name, socket ->
+      stream_configure(socket, name, dom_id: &"timeline-#{&1.id}")
+    end)
+  end
+
+  defp stream_timeline(socket, items, reset?) do
+    grouped = Enum.group_by(items, &timeline_stream/1)
+
+    Enum.reduce(@timeline_streams, socket, fn name, socket ->
+      stream(socket, name, Map.get(grouped, name, []), reset: reset?)
+    end)
+  end
+
+  defp timeline_stream(%{kind: :consultation_evidence}), do: :evidence_items
+  defp timeline_stream(%{kind: :clinician_observation}), do: :observation_items
+  defp timeline_stream(%{kind: :ai_proposal}), do: :proposal_items
+
+  defp timeline_stream(%{kind: :legally_deleted, resource_type: "clinician_observation"}),
+    do: :observation_items
+
+  defp timeline_stream(%{kind: :legally_deleted, resource_type: "ai_proposal"}),
+    do: :proposal_items
+
+  defp timeline_stream(_item), do: :evidence_items
+
+  defp accepted_proposal?(%{kind: :ai_proposal, status: "accepted"}), do: true
+  defp accepted_proposal?(_item), do: false
+
+  defp requested_step(%{"paso" => "evidencias"}, _assigns), do: :evidencias
+  defp requested_step(%{"paso" => "analisis"}, _assigns), do: :analisis
+
+  defp requested_step(_params, assigns) do
+    if assigns.version_summaries != [] or assigns.draft_status != :empty,
+      do: :analisis,
+      else: :evidencias
+  end
+
+  defp step_path(patient_id, target_behavior_id, step) do
+    ~p"/patients/#{patient_id}/target_behaviors/#{target_behavior_id}/review?#{[paso: step]}"
+  end
+
+  defp latest_version_summary([]), do: nil
+  defp latest_version_summary(versions), do: Enum.max_by(versions, & &1.version_number)
+
+  defp versions_oldest_first(versions), do: Enum.sort_by(versions, & &1.version_number)
 
   defp cited_sanitized_evidence(items) do
     items
@@ -2074,19 +2142,6 @@ defmodule AletheaWeb.TargetBehaviorLive.Review do
     |> Map.new(fn {field, value} -> {Atom.to_string(field), value} end)
   end
 
-  defp timeline_tab_class(:evidence), do: "review-timeline--evidence"
-  defp timeline_tab_class(:observations), do: "review-timeline--observations"
-  defp timeline_tab_class(:proposals), do: "review-timeline--proposals"
-
-  defp input_tab_id(tab), do: "input-tab-#{tab}"
-
-  defp adjacent_input_tab(active_tab, key) do
-    tabs = [:evidence, :observations, :proposals]
-    offset = if key == "ArrowRight", do: 1, else: -1
-    active_index = Enum.find_index(tabs, &(&1 == active_tab))
-    Enum.at(tabs, Integer.mod(active_index + offset, length(tabs)))
-  end
-
   defp draft_status_label(:empty), do: "Borrador vacío"
   defp draft_status_label(:saved), do: "Guardado"
   defp draft_status_label(:saving), do: "Guardando…"
@@ -2107,7 +2162,7 @@ defmodule AletheaWeb.TargetBehaviorLive.Review do
   defp reinsert_timeline_item(socket, id) do
     case Map.get(socket.assigns.timeline_index, id) do
       nil -> socket
-      item -> stream_insert(socket, :timeline, item)
+      item -> stream_insert(socket, timeline_stream(item), item)
     end
   end
 
@@ -2116,32 +2171,11 @@ defmodule AletheaWeb.TargetBehaviorLive.Review do
   defp review_item_class(:ai_proposal), do: "review-item--proposal"
   defp review_item_class(:legally_deleted), do: "review-item--tombstone"
 
-  defp kind_label(:consultation_evidence), do: "Evidencia citada"
-  defp kind_label(:clinician_observation), do: "Observación del clínico"
-  defp kind_label(:ai_proposal), do: "Propuesta de IA"
-  defp kind_label(:legally_deleted), do: "Registro eliminado legalmente"
-
   defp status_label("pending"), do: "pendiente"
   defp status_label("edited"), do: "editada"
   defp status_label("accepted"), do: "aceptada"
   defp status_label("discarded"), do: "descartada"
   defp status_label(_), do: "desconocido"
-
-  defp source_label(:unavailable), do: "Fuente no disponible"
-
-  defp source_label({:ok, %{kind: :clinical_note, occurred_at: occurred_at}}) do
-    "Nota clínica · #{format_datetime(occurred_at)}"
-  end
-
-  defp source_label({:ok, %{kind: :message, reference: reference}}) do
-    "Mensaje (#{reference[:behavior_type]}/#{reference[:direction]})"
-  end
-
-  defp source_label({:ok, %{kind: :session_transcript, occurred_at: occurred_at}}) do
-    "Transcripción de sesión · #{format_datetime(occurred_at)}"
-  end
-
-  defp source_label(_), do: "Fuente no disponible"
 
   defp speaker_label("patient"), do: "Paciente"
   defp speaker_label("therapist"), do: "Terapeuta"
@@ -2183,7 +2217,7 @@ defmodule AletheaWeb.TargetBehaviorLive.Review do
   defp evidence_source_card_class(%{kind: :message}), do: "evidence-source-card--message"
 
   defp source_kind_label("clinical_note"), do: "Nota clínica"
-  defp source_kind_label("patient_message"), do: "Mensaje del paciente"
+  defp source_kind_label("patient_message"), do: "Mensaje entrante"
   defp source_kind_label("session_transcript"), do: "Transcripción de sesión"
   defp source_kind_label("session_transcripts"), do: "Transcripción de sesión"
   defp source_kind_label("consultation_evidence"), do: "Evidencia citada"
@@ -2204,1299 +2238,186 @@ defmodule AletheaWeb.TargetBehaviorLive.Review do
   @impl true
   def render(assigns) do
     ~H"""
-    <div class="review">
-      <.header>
-        Revisión clínica
-        <:subtitle>
-          Cronología de evidencia, observaciones y propuestas de IA para esta conducta objetivo.
-        </:subtitle>
-
-        <:actions>
-          <button
-            type="button"
-            id="cite-evidence-header"
-            phx-click="open_evidence_citation"
-            class={[
-              "button-primary--sm",
-              if(@has_sufficient_evidence, do: "button-secondary", else: "button-primary")
-            ]}
-          >
-            <.icon name="hero-magnifying-glass" class="size-4" /> Citar evidencia
-          </button>
-          <div class="review-ai-action">
-            <button
-              type="button"
-              id="suggest-patterns"
-              phx-click="suggest_patterns"
-              disabled={@generation_pending or !@has_sufficient_evidence}
-              class={[
-                "button-secondary--sm",
-                if(@has_sufficient_evidence and @proposal_count == 0,
-                  do: "button-primary",
-                  else: "button-secondary"
-                )
-              ]}
-            >
-              <.icon name="hero-presentation-chart-line" class="size-4" style="margin-right:6px;" /> {if @generation_pending,
-                do: "Generando patrones…",
-                else: "Sugerir patrones (IA)"}
-            </button>
-            <p
-              :if={!@has_sufficient_evidence and !@generation_pending}
-              id="ai-insufficient-evidence-hint"
-              class="review-ai-hint"
-            >
-              Requiere evidencia citada para sugerir patrones.
-            </p>
-          </div>
-        </:actions>
-      </.header>
-
-      <section
-        class="clinical-workbench-header"
-        id="clinical-workbench-header"
-        aria-label="Contexto clínico"
+    <div id="analysis-review" class="fa-page">
+      <.link
+        navigate={~p"/dashboard/patients/#{@patient_id}/conductas"}
+        id="analysis-back-link"
+        class="fa-back"
       >
-        <div class="clinical-workbench-header__info">
-          <div class="clinical-workbench-header__patient">
-            <span class="clinical-workbench-header__label">Paciente</span>
-            <strong class="clinical-workbench-header__value" id="patient-alias">
-              {@patient_alias}
-            </strong>
-          </div>
-
-          <div class="clinical-workbench-header__behavior">
-            <span class="clinical-workbench-header__label">Conducta objetivo</span>
-            <span class="clinical-workbench-header__value" id="target-behavior-description">
-              {@target_behavior_description}
-            </span>
-          </div>
-        </div>
-
-        <div class="stat-strip review-metadata-strip" id="review-stat-strip">
-          <div class="stat-tile" id="stat-evidence">
-            <div class="stat-tile__label">Evidencias citadas</div>
-
-            <div class="stat-tile__value">{@evidence_count}</div>
-
-            <div class="stat-tile__desc">Citas de consultas</div>
-          </div>
-
-          <div class="stat-tile" id="stat-observations">
-            <div class="stat-tile__label">Observaciones</div>
-
-            <div class="stat-tile__value">{@observation_count}</div>
-
-            <div class="stat-tile__desc">Notas del profesional</div>
-          </div>
-
-          <div class="stat-tile" id="stat-proposals">
-            <div class="stat-tile__label">Propuestas IA</div>
-
-            <div class="stat-tile__value">{@proposal_count}</div>
-
-            <div class="stat-tile__desc">Hipótesis sugeridas</div>
-          </div>
-
-          <div class="stat-tile" id="stat-draft">
-            <div class="stat-tile__label">Estado del borrador</div>
-
-            <div class="stat-tile__value stat-tile__value--status" id="draft-status-label">
-              {draft_status_label(@draft_status)}
-            </div>
-
-            <div class="stat-tile__desc">Análisis funcional</div>
-          </div>
-        </div>
-      </section>
-
-      <div id="clinical-workbench" class="clinical-workbench">
-        <section id="workbench-inputs-panel" class="workbench-panel workbench-inputs-panel">
-          <div class="workbench-panel__header">
-            <div>
-              <span class="pt-eyebrow">Insumos clínicos</span>
-              <h2 class="t-title-sm">Evidencia y observaciones</h2>
-            </div>
-
-            <button
-              type="button"
-              id="toggle-observation-form"
-              phx-click="toggle_observation_form"
-              aria-controls="observation-entry"
-              aria-expanded={to_string(@observation_form_open)}
-              class="button-secondary button-secondary--sm"
-            >
-              <.icon name="hero-plus" class="size-4" /> Observación
-            </button>
-          </div>
-
-          <div
-            id="input-tabs"
-            class="review-tabs"
-            role="tablist"
-            aria-label="Filtrar insumos clínicos"
-            phx-hook=".InputTabs"
-          >
-            <button
-              type="button"
-              role="tab"
-              id="input-tab-evidence"
-              phx-click="select_input_tab"
-              phx-keydown="navigate_input_tab"
-              phx-value-tab="evidence"
-              aria-controls="review-timeline"
-              aria-selected={to_string(@active_input_tab == :evidence)}
-              tabindex={if(@active_input_tab == :evidence, do: "0", else: "-1")}
-              class={["review-tab", @active_input_tab == :evidence && "review-tab--active"]}
-            >
-              Evidencia citada <span>{@evidence_count}</span>
-            </button>
-            <button
-              type="button"
-              role="tab"
-              id="input-tab-observations"
-              phx-click="select_input_tab"
-              phx-keydown="navigate_input_tab"
-              phx-value-tab="observations"
-              aria-controls="review-timeline"
-              aria-selected={to_string(@active_input_tab == :observations)}
-              tabindex={if(@active_input_tab == :observations, do: "0", else: "-1")}
-              class={["review-tab", @active_input_tab == :observations && "review-tab--active"]}
-            >
-              Observaciones <span>{@observation_count}</span>
-            </button>
-            <button
-              type="button"
-              role="tab"
-              id="input-tab-proposals"
-              phx-click="select_input_tab"
-              phx-keydown="navigate_input_tab"
-              phx-value-tab="proposals"
-              aria-controls="review-timeline"
-              aria-selected={to_string(@active_input_tab == :proposals)}
-              tabindex={if(@active_input_tab == :proposals, do: "0", else: "-1")}
-              class={["review-tab", @active_input_tab == :proposals && "review-tab--active"]}
-            >
-              Propuestas IA <span>{@proposal_count}</span>
-            </button>
-          </div>
-
-          <script :type={Phoenix.LiveView.ColocatedHook} name=".InputTabs">
-            export default {
-              mounted() {
-                this.handleEvent("focus_input_tab", ({ id }) => {
-                  const tab = document.getElementById(id)
-
-                  if (tab && this.el.contains(tab)) tab.focus()
-                })
-              }
-            }
-          </script>
-
-          <div
-            :if={@evidence_count == 0 or @proposal_count == 0}
-            id="evidence-guide"
-            class="empty-state empty-state--compact review-empty-banner"
-          >
-            <%= if @evidence_count == 0 do %>
-              <.icon name="hero-magnifying-glass" class="empty-state__icon" />
-              <p class="empty-state__title">Fundamentá el análisis con evidencia clínica</p>
-
-              <p class="empty-state__text">
-                Citá un fragmento exacto de una nota o mensaje del paciente. Después podrás solicitar sugerencias de patrones sin ocultar ni reemplazar tu borrador clínico.
-              </p>
-
-              <button
-                type="button"
-                id="cite-evidence-guide"
-                phx-click="open_evidence_citation"
-                class="button-primary button-primary--sm"
-              >
-                <.icon name="hero-magnifying-glass" class="size-4" /> Citar evidencia
-              </button>
-            <% else %>
-              <.icon name="hero-presentation-chart-line" class="empty-state__icon" />
-              <p class="empty-state__title">Convertí la evidencia en hipótesis de trabajo</p>
-
-              <p class="empty-state__text">
-                Ya hay evidencia citada. Solicitá sugerencias de patrones para revisarlas antes de incorporarlas al borrador clínico.
-              </p>
-
-              <button
-                type="button"
-                id="suggest-patterns-guide"
-                phx-click="suggest_patterns"
-                disabled={@generation_pending}
-                class="button-primary button-primary--sm"
-              >
-                <.icon name="hero-presentation-chart-line" class="size-4" /> {if @generation_pending,
-                  do: "Generando patrones…",
-                  else: "Sugerir patrones (IA)"}
-              </button>
-            <% end %>
-          </div>
-
-          <section :if={@citation_step} id="evidence-citation-flow" class="review-observation">
-            <div class="review-item__meta">
-              <h2 class="pt-h2">Citar evidencia</h2>
-
-              <span class="badge badge--uncited">
-                Paso {if @citation_step == :select,
-                  do: "1",
-                  else: if(@citation_step == :excerpt, do: "2", else: "3")} de 3
-              </span>
-            </div>
-
-            <p :if={@citation_error} id="evidence-citation-error" class="field__error">
-              {@citation_error}
-            </p>
-
-            <div :if={@citation_step == :select} id="evidence-source-list">
-              <h3 id="evidence-source-feed-label" class="t-title-sm">Fuentes disponibles</h3>
-
-              <p id="evidence-source-feed-description" class="pt-muted">
-                Seleccioná una fuente para citar. Cada tarjeta muestra el contenido completo y su procedencia.
-              </p>
-
-              <div
-                id="evidence-source-feed"
-                class="scroll-panel"
-                aria-labelledby="evidence-source-feed-label"
-                aria-describedby="evidence-source-feed-description"
-                phx-viewport-bottom={!@evidence_sources_end? && "load_more_sources"}
-              >
-                <p :if={@evidence_sources_empty?} class="pt-muted">
-                  No hay notas ni mensajes disponibles para citar.
-                </p>
-
-                <div id="evidence-source-feed-items" phx-update="stream">
-                  <button
-                    :for={{dom_id, source} <- @streams.evidence_sources}
-                    type="button"
-                    id={dom_id}
-                    phx-click="select_evidence_source"
-                    phx-value-id={source.id}
-                    phx-value-kind={source.kind}
-                    class={["evidence-source-card", evidence_source_card_class(source)]}
-                  >
-                    <span class="evidence-source-card__meta">
-                      <strong class="evidence-source-card__type">
-                        {evidence_source_type_label(source)}
-                      </strong>
-                      <span class="evidence-source-card__date">
-                        {format_datetime(source.occurred_at)}
-                      </span>
-                      <span class="evidence-source-card__provenance">
-                        {evidence_source_provenance(source)}
-                      </span>
-                    </span>
-                    <span class="evidence-source-card__content">{source.content}</span>
-                  </button>
-                </div>
-              </div>
-
-              <div :if={!@evidence_sources_end?} class="scroll-panel__more">
-                <button
-                  type="button"
-                  id="load-more-sources"
-                  class="button-secondary button-secondary--sm"
-                  phx-click="load_more_sources"
-                >
-                  Cargar más
-                </button>
-              </div>
-            </div>
-
-            <div :if={@citation_step == :excerpt and @selected_evidence_source}>
-              <div class="review-item__meta">
-                <strong>{evidence_source_type_label(@selected_evidence_source)}</strong>
-                <span>{format_datetime(@selected_evidence_source.occurred_at)}</span>
-                <span>{evidence_source_provenance(@selected_evidence_source)}</span>
-              </div>
-
-              <p id="evidence-source-content" class="review-item__text">
-                {@selected_evidence_source.content}
-              </p>
-
-              <.form
-                for={@citation_form}
-                id="evidence-excerpt-form"
-                phx-submit="prepare_evidence_citation"
-              >
-                <.input
-                  field={@citation_form[:excerpt]}
-                  type="textarea"
-                  label="Fragmento exacto"
-                  placeholder="Copiá un fragmento exacto de la fuente"
-                />
-                <div class="form-actions">
-                  <button type="submit" class="button-primary button-primary--sm">
-                    Revisar cita
-                  </button>
-                </div>
-              </.form>
-            </div>
-
-            <div
-              :if={@citation_step == :confirm and @selected_evidence_source}
-              id="evidence-citation-confirmation"
-            >
-              <p><strong>Verificá la cita antes de guardarla.</strong></p>
-
-              <dl>
-                <dt>Fuente</dt>
-
-                <dd id="citation-confirm-source">
-                  {evidence_source_type_label(@selected_evidence_source)} · {evidence_source_provenance(
-                    @selected_evidence_source
-                  )}
-                </dd>
-
-                <dt>Fecha</dt>
-
-                <dd id="citation-confirm-date">
-                  {format_datetime(@selected_evidence_source.occurred_at)}
-                </dd>
-
-                <dt>Fragmento exacto</dt>
-
-                <dd id="citation-confirm-excerpt">{@citation_excerpt}</dd>
-
-                <dt>Destino</dt>
-
-                <dd id="citation-confirm-destination">
-                  Conducta objetivo: {@target_behavior_description}
-                </dd>
-              </dl>
-
-              <button
-                type="button"
-                id="confirm-evidence-citation"
-                phx-click="confirm_evidence_citation"
-                class="button-primary button-primary--sm"
-              >
-                Confirmar cita
-              </button>
-            </div>
-
-            <div class="form-actions">
-              <button
-                type="button"
-                id="cancel-evidence-citation"
-                phx-click="cancel_evidence_citation"
-                class="button-secondary button-secondary--sm"
-              >
-                Cancelar
-              </button>
-            </div>
-          </section>
-
-          <div
-            :if={@active_input_tab == :proposals}
-            id="proposal-inbox"
-            class="proposal-inbox"
-          >
-            <.icon name="hero-information-circle" class="size-4" />
-            <div>
-              <strong>Las propuestas de IA son provisionales.</strong>
-              <p>
-                Aceptarlas no modifica el análisis. Revisá y ubicá manualmente cada contenido en E/O/R/C cuando corresponda.
-              </p>
-            </div>
-          </div>
-
-          <section
-            :if={@active_input_tab == :evidence and is_nil(@citation_step)}
-            id="suggested-evidence-panel"
-            class="suggested-evidence-panel"
-            aria-label="Sugerencias de evidencia"
-          >
-            <header class="suggested-evidence-panel__header">
-              <div>
-                <span class="pt-eyebrow">
-                  {if @search_query != "", do: "Búsqueda semántica", else: "Sugerencias"}
-                </span>
-                <h3 class="t-title-sm">
-                  {if @search_query != "",
-                    do: "Resultados en el historial",
-                    else: "Evidencia potencialmente relevante"}
-                </h3>
-              </div>
-            </header>
-
-            <div id="evidence-search-bar" class="evidence-search-bar">
-              <div
-                id="evidence-search-filters"
-                class="evidence-search-filters"
-                role="group"
-                aria-label="Filtrar por tipo de fuente"
-              >
-                <button
-                  :for={filter <- @search_source_filters}
-                  type="button"
-                  id={"evidence-search-filter-#{filter.id}"}
-                  phx-click="filter_search_source"
-                  phx-value-source={filter.id}
-                  class={[
-                    "filter-pill",
-                    @search_source_filter == filter.id && "filter-pill--active"
-                  ]}
-                  aria-pressed={to_string(@search_source_filter == filter.id)}
-                >
-                  {filter.label}
-                </button>
-              </div>
-
-              <.form
-                for={@search_form}
-                id="evidence-search-form"
-                phx-change="search_evidence"
-                phx-submit="search_evidence"
-              >
-                <div class="evidence-search-field">
-                  <.icon name="hero-magnifying-glass" class="evidence-search-icon size-4" />
-                  <.input
-                    field={@search_form[:query]}
-                    type="search"
-                    id="evidence-search-input"
-                    placeholder="Buscar en el historial clínico (ej. angustia en el supermercado)…"
-                    phx-debounce="400"
-                    autocomplete="off"
-                    class={["text-input", "evidence-search-input"]}
-                  />
-                  <button
-                    :if={@search_query != ""}
-                    type="button"
-                    id="clear-evidence-search"
-                    phx-click="clear_evidence_search"
-                    class="evidence-search-clear-button"
-                    aria-label="Limpiar búsqueda"
-                  >
-                    <.icon name="hero-x-mark" class="size-4" />
-                  </button>
-                </div>
-              </.form>
-            </div>
-
-            <.async_result :let={candidates} :if={@search_query == ""} assign={@suggested_candidates}>
-              <:loading>
-                <div id="suggested-candidates-loading" class="pt-muted">
-                  Buscando fragmentos relevantes…
-                </div>
-              </:loading>
-
-              <:failed :let={_reason}>
-                <div id="suggested-candidates-error" class="field__error">
-                  No se pudieron cargar las sugerencias de evidencia.
-                </div>
-              </:failed>
-
-              <div
-                :if={candidates == []}
-                id="suggested-candidates-empty"
-                class="empty-state empty-state--compact suggested-candidates-empty"
-              >
-                <.icon name="hero-magnifying-glass" class="empty-state__icon" />
-                <p class="empty-state__title">No hay sugerencias disponibles</p>
-
-                <p class="empty-state__text">
-                  No se encontraron fragmentos relevantes para esta conducta objetivo.
-                </p>
-              </div>
-
-              <div
-                :if={candidates != []}
-                id="suggested-candidates-list"
-                class="suggested-candidates-list"
-              >
-                <article
-                  :for={candidate <- candidates}
-                  id={"suggested-candidate-#{candidate.chunk_id}"}
-                  class={[
-                    "suggested-candidate-card",
-                    "suggested-candidate-card--#{candidate.affinity_tier}"
-                  ]}
-                >
-                  <header class="suggested-candidate-card__meta">
-                    <span class={[
-                      "badge",
-                      "badge--affinity",
-                      "badge--affinity-#{candidate.affinity_tier}"
-                    ]}>
-                      {candidate.affinity_badge.label}
-                    </span>
-                    <span class={[
-                      "badge",
-                      "badge--source-kind",
-                      "badge--source-#{candidate.source_resource_type}"
-                    ]}>
-                      {source_kind_label(candidate.source_resource_type)}
-                    </span>
-                    <time
-                      datetime={format_iso_datetime(candidate.source_occurred_at)}
-                      class="suggested-candidate-card__time"
-                    >
-                      {format_datetime(candidate.source_occurred_at)}
-                    </time>
-                    <span
-                      :if={candidate.speaker}
-                      class={["badge", "badge--speaker", "badge--speaker-#{candidate.speaker}"]}
-                    >
-                      {speaker_label(candidate.speaker)}
-                    </span>
-                    <span :if={candidate.speaker} class="suggested-candidate-card__audio">
-                      {AudioMarker.format_range(
-                        candidate.audio_start_seconds,
-                        candidate.audio_end_seconds
-                      )}
-                    </span>
-                  </header>
-
-                  <%= if @trimming_candidate_id == candidate.chunk_id do %>
-                    <.form
-                      for={@trim_form}
-                      id={"trim-candidate-form-#{candidate.chunk_id}"}
-                      phx-submit="confirm_trimmed_candidate"
-                      class="suggested-candidate-card__trim-form"
-                    >
-                      <.input
-                        field={@trim_form[:excerpt]}
-                        type="textarea"
-                        label="Recortar fragmento exacto"
-                        rows={3}
-                        id={"trim-candidate-excerpt-#{candidate.chunk_id}"}
-                        placeholder="Editá o recortá el fragmento exacto a citar…"
-                      />
-                      <p
-                        :if={@trim_error}
-                        id={"trim-candidate-error-#{candidate.chunk_id}"}
-                        class="field__error"
-                      >
-                        {@trim_error}
-                      </p>
-
-                      <div class="suggested-candidate-card__trim-actions form-actions">
-                        <button
-                          type="submit"
-                          id={"confirm-trim-candidate-#{candidate.chunk_id}"}
-                          class="button-primary button-primary--sm"
-                        >
-                          Confirmar cita
-                        </button>
-                        <button
-                          type="button"
-                          id={"cancel-trim-candidate-#{candidate.chunk_id}"}
-                          phx-click="cancel_trim_candidate"
-                          class="button-secondary button-secondary--sm"
-                        >
-                          Cancelar
-                        </button>
-                      </div>
-                    </.form>
-                  <% else %>
-                    <p class="suggested-candidate-card__content">{candidate.content}</p>
-
-                    <div class="suggested-candidate-card__actions">
-                      <button
-                        :if={citable_candidate?(candidate)}
-                        type="button"
-                        id={"cite-suggested-candidate-#{candidate.chunk_id}"}
-                        phx-click="cite_suggested_candidate"
-                        phx-value-id={candidate.chunk_id}
-                        class="button-primary button-primary--sm"
-                      >
-                        + Citar todo
-                      </button>
-                      <button
-                        :if={citable_candidate?(candidate)}
-                        type="button"
-                        id={"trim-suggested-candidate-#{candidate.chunk_id}"}
-                        phx-click="open_trim_candidate"
-                        phx-value-id={candidate.chunk_id}
-                        class="button-secondary button-secondary--sm"
-                      >
-                        Recortar
-                      </button>
-                      <button
-                        type="button"
-                        id={"dismiss-suggested-candidate-#{candidate.chunk_id}"}
-                        phx-click="dismiss_suggested_candidate"
-                        phx-value-id={candidate.chunk_id}
-                        class="button-secondary button-secondary--sm"
-                      >
-                        Descartar ✕
-                      </button>
-                    </div>
-                  <% end %>
-                </article>
-              </div>
-            </.async_result>
-
-            <.async_result :let={results} :if={@search_query != ""} assign={@search_results}>
-              <:loading>
-                <div id="evidence-search-loading" class="pt-muted">
-                  Buscando en el historial clínico…
-                </div>
-              </:loading>
-
-              <:failed :let={_reason}>
-                <div id="evidence-search-error" class="field__error">
-                  No se pudieron cargar los resultados de búsqueda.
-                </div>
-              </:failed>
-
-              <div
-                :if={results == []}
-                id="evidence-search-empty"
-                class="empty-state empty-state--compact evidence-search-empty"
-              >
-                <.icon name="hero-magnifying-glass" class="empty-state__icon" />
-                <p class="empty-state__title">No se encontraron coincidencias</p>
-
-                <p class="empty-state__text">
-                  Probá con otras palabras o una descripción más amplia.
-                </p>
-              </div>
-
-              <div
-                :if={results != []}
-                id="evidence-search-results-list"
-                class="suggested-candidates-list evidence-search-results-list"
-              >
-                <article
-                  :for={result <- results}
-                  id={"evidence-search-result-#{result.chunk_id}"}
-                  class={[
-                    "suggested-candidate-card",
-                    "suggested-candidate-card--#{result.affinity_tier}",
-                    cited_chunk?(@cited_chunk_ids, result.chunk_id) &&
-                      "suggested-candidate-card--cited"
-                  ]}
-                >
-                  <header class="suggested-candidate-card__meta">
-                    <span class={[
-                      "badge",
-                      "badge--affinity",
-                      "badge--affinity-#{result.affinity_tier}"
-                    ]}>
-                      {result.affinity_badge.label}
-                    </span>
-                    <span class={[
-                      "badge",
-                      "badge--source-kind",
-                      "badge--source-#{result.source_resource_type}"
-                    ]}>
-                      {source_kind_label(result.source_resource_type)}
-                    </span>
-                    <time
-                      datetime={format_iso_datetime(result.source_occurred_at)}
-                      class="suggested-candidate-card__time"
-                    >
-                      {format_datetime(result.source_occurred_at)}
-                    </time>
-                    <span
-                      :if={result.speaker}
-                      class={["badge", "badge--speaker", "badge--speaker-#{result.speaker}"]}
-                    >
-                      {speaker_label(result.speaker)}
-                    </span>
-                    <span :if={result.speaker} class="suggested-candidate-card__audio">
-                      {AudioMarker.format_range(
-                        result.audio_start_seconds,
-                        result.audio_end_seconds
-                      )}
-                    </span>
-                  </header>
-
-                  <p class="suggested-candidate-card__content">{result.content}</p>
-
-                  <div class="suggested-candidate-card__actions">
-                    <button
-                      :if={
-                        citable_candidate?(result) and
-                          not cited_chunk?(@cited_chunk_ids, result.chunk_id)
-                      }
-                      type="button"
-                      id={"cite-search-result-#{result.chunk_id}"}
-                      phx-click="cite_search_result"
-                      phx-value-id={result.chunk_id}
-                      class="button-primary button-primary--sm"
-                    >
-                      + Citar
-                    </button>
-                    <span
-                      :if={cited_chunk?(@cited_chunk_ids, result.chunk_id)}
-                      id={"cited-confirmation-#{result.chunk_id}"}
-                      class="evidence-search-result__cited-confirmation badge badge--cited"
-                    >
-                      ✓ Citado
-                    </span>
-                  </div>
-                </article>
-              </div>
-            </.async_result>
-          </section>
-
-          <ol
-            id="review-timeline"
-            role="tabpanel"
-            aria-labelledby={input_tab_id(@active_input_tab)}
-            phx-update="stream"
-            class={["review-timeline", timeline_tab_class(@active_input_tab)]}
-          >
-            <li
-              :for={{dom_id, item} <- @streams.timeline}
-              id={dom_id}
-              class={[
-                "review-item",
-                review_item_class(item.kind),
-                (item.kind == :consultation_evidence and Map.get(item, :new_evidence?, false)) &&
-                  "review-item--new-evidence"
-              ]}
-            >
-              <div class="review-item__meta">
-                <span class="review-item__kind">{kind_label(item.kind)}</span>
-                <span class="review-item__time">{format_datetime(item.occurred_at)}</span>
-                <span
-                  :if={item.kind == :consultation_evidence and Map.get(item, :new_evidence?, false)}
-                  id={"new-evidence-marker-#{item.id}"}
-                  class="badge badge--new-evidence"
-                >
-                  Nueva evidencia citada
-                </span>
-                <span :if={item.kind == :clinician_observation} class="badge badge--uncited">
-                  Sin cita — agregado por el clínico
-                </span>
-                <span
-                  :if={item.kind == :ai_proposal}
-                  class={["badge", "badge--provisional", "badge--status-#{item.status}"]}
-                >
-                  Propuesta de IA (provisional) · {status_label(item.status)}
-                </span>
-              </div>
-
-              <p :if={item.kind != :legally_deleted} class="review-item__text">{item.text}</p>
-
-              <p
-                :if={item.kind == :legally_deleted}
-                class="review-item__text review-item__text--tombstone"
-              >
-                <.icon name="hero-lock-closed" class="size-3" />
-                Eliminado legalmente el {format_datetime(item.occurred_at)}
-              </p>
-
-              <div :if={item.kind == :consultation_evidence} class="review-item__source">
-                <.icon name="hero-magnifying-glass" class="size-3" /> {source_label(item.source)}
-                <span
-                  :if={item.speaker}
-                  class={["badge", "badge--speaker", "badge--speaker-#{item.speaker}"]}
-                >
-                  {speaker_label(item.speaker)}
-                </span>
-                <span :if={item.speaker} class="suggested-candidate-card__audio">
-                  {AudioMarker.format_range(item.audio_start_seconds, item.audio_end_seconds)}
-                </span>
-              </div>
-
-              <div
-                :if={item.kind == :ai_proposal and item.status in ["pending", "edited"]}
-                class="review-item__actions"
-              >
-                <button
-                  :if={@editing_proposal_id != item.id}
-                  type="button"
-                  phx-click="start_edit_proposal"
-                  phx-value-id={item.id}
-                  class="link-button"
-                >
-                  Editar
-                </button>
-                <button
-                  type="button"
-                  phx-click="accept_proposal"
-                  phx-value-id={item.id}
-                  class="button-primary button-primary--sm"
-                >
-                  Aceptar
-                </button>
-                <button
-                  type="button"
-                  phx-click="discard_proposal"
-                  phx-value-id={item.id}
-                  data-confirm="¿Estás seguro de que deseas descartar esta propuesta de IA?"
-                  class="button-secondary button-secondary--sm"
-                >
-                  Descartar
-                </button>
-              </div>
-
-              <.form
-                :if={@editing_proposal_id == item.id}
-                for={to_form(%{"text" => item.text}, as: "proposal")}
-                id={"edit-proposal-#{item.id}"}
-                phx-submit="save_edit_proposal"
-              >
-                <input type="hidden" name="proposal_id" value={item.id} />
-                <.input
-                  type="textarea"
-                  name="proposal[text]"
-                  value={item.text}
-                  label="Editar propuesta"
-                />
-                <div class="form-actions">
-                  <button type="submit" class="button-primary button-primary--sm">
-                    Guardar edición
-                  </button>
-                  <button
-                    type="button"
-                    phx-click="cancel_edit_proposal"
-                    class="button-secondary button-secondary--sm"
-                  >
-                    Cancelar
-                  </button>
-                </div>
-              </.form>
-            </li>
-          </ol>
-
-          <div :if={map_size(@timeline_index) == 0} class="empty-state">
-            <.icon name="hero-chat-bubble-left-right" class="empty-state__icon" />
-            <p class="empty-state__title">Todavía no hay entradas en esta línea de tiempo</p>
-          </div>
-
-          <div :if={@observation_form_open} class="review-observation" id="observation-entry">
-            <h3 class="t-title-sm">Agregar observación clínica</h3>
-
-            <.form for={@observation_form} id="observation-form" phx-submit="add_observation">
-              <.input
-                field={@observation_form[:body]}
-                type="textarea"
-                label="Observación (sin cita)"
-              />
-              <div class="form-actions">
-                <button type="submit" class="button-primary button-primary--sm">
-                  Agregar observación
-                </button>
-                <button
-                  type="button"
-                  id="cancel-observation"
-                  phx-click="cancel_observation"
-                  class="button-secondary button-secondary--sm"
-                >
-                  Cancelar
-                </button>
-              </div>
-            </.form>
-          </div>
-
-          <div
-            :if={@observation_count == 0 and @active_input_tab == :observations}
-            id="empty-observations"
-            class="empty-state empty-state--compact"
-          >
-            <.icon name="hero-chat-bubble-left-right" class="empty-state__icon" />
-            <p class="empty-state__title">Sin observaciones del clínico</p>
-
-            <p class="empty-state__text">Todavía no registraste observaciones directas.</p>
-          </div>
-        </section>
-
-        <aside id="workbench-editor-panel" class="workbench-panel workbench-editor-panel">
-          <div class="review-draft">
-            <div class="workbench-panel__header">
-              <div>
-                <span class="pt-eyebrow">Formulación clínica</span>
-                <h2 class="t-title-sm">Análisis funcional E-O-R-C</h2>
-              </div>
-
-              <div class="form-actions">
-                <button
-                  :if={!@draft_tombstoned_at and is_nil(@selected_version)}
-                  type="button"
-                  id="generate-functional-analysis-draft"
-                  phx-click="generate_functional_analysis_draft"
-                  disabled={
-                    @draft_generation_pending or @ai_proposal_pending or !@has_sufficient_evidence
-                  }
-                  class="button-primary button-primary--sm"
-                >
-                  {if @draft_generation_pending,
-                    do: "Generando borrador…",
-                    else: "✨ Generar borrador E-O-R-C con IA"}
-                </button>
-                <span id="editor-draft-status" class="review-status-chip">
-                  {draft_status_label(@draft_status)}
-                </span>
-              </div>
-            </div>
-
-            <div :if={@draft_tombstoned_at} id="draft-tombstone" class="tombstone-note">
-              <.icon name="hero-lock-closed" class="size-3" />
-              Eliminado legalmente el {format_datetime(@draft_tombstoned_at)}
-            </div>
-
-            <div
-              id="functional-analysis-version-selector"
-              role="group"
-              aria-label="Versiones registradas"
-              class="version-selector"
-            >
-              <button
-                type="button"
-                id="functional-analysis-working-draft-option"
-                phx-click="select_functional_analysis_version"
-                phx-value-id="working-draft"
-                disabled={@draft_generation_pending}
-                aria-pressed={to_string(is_nil(@selected_version))}
-                class={[
-                  "filter-pill",
-                  is_nil(@selected_version) && "filter-pill--active"
-                ]}
-              >
-                Borrador de trabajo
-              </button>
-              <button
-                :for={version <- @version_summaries}
-                type="button"
-                id={"functional-analysis-version-option-#{version.id}"}
-                phx-click="select_functional_analysis_version"
-                phx-value-id={version.id}
-                disabled={@draft_generation_pending}
-                aria-pressed={to_string(@selected_version && @selected_version.id == version.id)}
-                class={[
-                  "filter-pill",
-                  @selected_version && @selected_version.id == version.id && "filter-pill--active"
-                ]}
-              >
-                {version_option_label(version)}
-              </button>
-            </div>
-
-            <section
-              :if={@selected_version}
-              id="functional-analysis-version-view"
-              class="functional-analysis-version-view"
-            >
-              <h2 class="t-title-sm">Versión {@selected_version.version_number}</h2>
-
-              <div class="review-item__meta">
-                <span id="functional-analysis-version-view-author">
-                  {(@selected_version.professional && @selected_version.professional.full_name) ||
-                    (@selected_version.professional && @selected_version.professional.email)}
-                </span>
-                <span id="functional-analysis-version-view-date">
-                  {format_datetime(@selected_version.inserted_at)}
-                </span>
-              </div>
-
-              <div
-                :if={!@draft_tombstoned_at}
-                id="functional-analysis-version-actions"
-                class="form-actions"
-              >
-                <button
-                  :if={!@continue_confirmation_pending}
-                  type="button"
-                  id="functional-analysis-version-continue"
-                  phx-click="request_continue_from_version"
-                  class="button-primary button-primary--sm"
-                >
-                  Continuar desde esta versión
-                </button>
-              </div>
-
-              <div
-                :if={@continue_confirmation_pending}
-                id="functional-analysis-version-continue-confirmation"
-                role="alert"
-              >
-                <p id="functional-analysis-version-continue-warning">
-                  El borrador de trabajo actual será reemplazado por el contenido de la Versión {@selected_version.version_number}. La versión histórica no se modifica y no se registra una versión nueva.
-                </p>
-
-                <div class="form-actions">
-                  <button
-                    type="button"
-                    id="functional-analysis-version-continue-confirm"
-                    phx-click="confirm_continue_from_version"
-                    class="button-primary button-primary--sm"
-                  >
-                    Reemplazar borrador
-                  </button>
-                  <button
-                    type="button"
-                    id="functional-analysis-version-continue-cancel"
-                    phx-click="cancel_continue_from_version"
-                    class="button-secondary button-secondary--sm"
-                  >
-                    Cancelar
-                  </button>
-                </div>
-              </div>
-
-              <section
-                :if={
-                  @selected_version_content &&
-                    @selected_version_content.previous_notes not in [nil, ""]
-                }
-                id="functional-analysis-version-view-previous-notes"
-                class="previous-notes"
-              >
-                <h3>Notas anteriores</h3>
-                <pre class="previous-notes__content">{@selected_version_content.previous_notes}</pre>
-              </section>
-
-              <fieldset
-                :for={{letter, legend, fields} <- version_view_sections()}
-                class="functional-analysis-section"
-              >
-                <legend><span>{letter}</span> {legend}</legend>
-
-                <div :for={{field, label} <- fields} id={version_view_field_id(field)} class="field">
-                  <span class="field__label">{label}</span>
-                  <div class="functional-analysis-version-view__value">
-                    {@selected_version_content && Map.get(@selected_version_content, field)}
-                  </div>
-                </div>
-              </fieldset>
-
-              <div id="functional-analysis-version-view-change-note" class="field">
-                <span class="field__label">Nota del cambio</span>
-                <div class="functional-analysis-version-view__value">
-                  {@selected_version.change_note}
-                </div>
-              </div>
-            </section>
-
-            <div
-              :if={
-                @draft_status == :empty and !@draft_tombstoned_at and is_nil(@selected_version) and
-                  !@ai_proposal_pending
-              }
-              id="empty-draft"
-              class="empty-state empty-state--compact"
-            >
-              <.icon name="hero-information-circle" class="empty-state__icon" />
-              <p class="empty-state__title">Sin análisis funcional guardado</p>
-
-              <p class="empty-state__text">
-                Completá únicamente los campos respaldados por la revisión clínica.
-              </p>
-            </div>
-
-            <div
-              :if={@ai_proposal_pending and !@draft_tombstoned_at and is_nil(@selected_version)}
-              id="ai-proposal-banner"
-              class="ai-proposal-banner"
-              role="region"
-              aria-label="Propuesta de revisión IA"
-            >
-              <div class="ai-proposal-banner__header">
-                <.icon name="hero-sparkles" class="size-4" />
-                <span id="ai-proposal-banner-badge" class="badge badge--ai-proposal">
-                  Propuesta IA pendiente
-                </span>
-              </div>
-
-              <p class="ai-proposal-banner__text" id="ai-proposal-banner-text">
-                Revisión propuesta en base al borrador y la evidencia citada. Podés editarla directamente en los campos. El autoguardado está pausado hasta que decidas aplicarla.
-              </p>
-
-              <div class="form-actions" id="ai-proposal-actions">
-                <button
-                  type="button"
-                  id="apply-ai-proposal"
-                  phx-click="apply_ai_proposal"
-                  class="button-primary button-primary--sm"
-                >
-                  Aplicar propuesta
-                </button>
-                <button
-                  type="button"
-                  id="discard-ai-proposal"
-                  phx-click="discard_ai_proposal"
-                  class="button-secondary button-secondary--sm"
-                >
-                  Descartar
-                </button>
-              </div>
-            </div>
-
-            <.form
-              :if={!@draft_tombstoned_at and is_nil(@selected_version)}
-              for={@functional_analysis_form}
-              id="functional-analysis-form"
-              phx-change="change_functional_analysis"
-              phx-submit="save_functional_analysis"
-              class="functional-analysis-form"
-            >
-              <.input field={@functional_analysis_form[:previous_notes]} type="hidden" />
-              <section
-                :if={@functional_analysis_form[:previous_notes].value not in [nil, ""]}
-                id="previous-notes"
-                class="previous-notes"
-                aria-labelledby="previous-notes-title"
-              >
-                <div class="previous-notes__header">
-                  <.icon name="hero-information-circle" class="size-4" />
-                  <h3 id="previous-notes-title">Notas anteriores</h3>
-                </div>
-
-                <p class="previous-notes__explanation">
-                  Este texto se preservó del borrador anterior de texto libre y no se clasificó automáticamente. Usalo como referencia para ubicar manualmente su contenido en E/O/R/C.
-                </p>
-                <pre class="previous-notes__content">{@functional_analysis_form[:previous_notes].value}</pre>
-              </section>
-
-              <fieldset class="functional-analysis-section" id="functional-analysis-antecedents">
-                <legend><span>E</span> Antecedentes</legend>
-
-                <.input
-                  field={@functional_analysis_form[:antecedents_distal]}
-                  id="functional-analysis-antecedents-distal"
-                  type="textarea"
-                  label="Antecedentes distales"
-                  phx-debounce="1000"
-                />
-                <.input
-                  field={@functional_analysis_form[:antecedents_immediate]}
-                  id="functional-analysis-antecedents-immediate"
-                  type="textarea"
-                  label="Antecedentes inmediatos"
-                  phx-debounce="1000"
-                />
-              </fieldset>
-
-              <fieldset class="functional-analysis-section" id="functional-analysis-organism">
-                <legend><span>O</span> Organismo</legend>
-
-                <div class="functional-analysis-grid">
-                  <.input
-                    field={@functional_analysis_form[:organism_sleep]}
-                    id="functional-analysis-organism-sleep"
-                    type="textarea"
-                    label="Sueño"
-                    phx-debounce="1000"
-                  />
-                  <.input
-                    field={@functional_analysis_form[:organism_pain_or_discomfort]}
-                    id="functional-analysis-organism-pain-or-discomfort"
-                    type="textarea"
-                    label="Dolor o malestar"
-                    phx-debounce="1000"
-                  />
-                  <.input
-                    field={@functional_analysis_form[:organism_hunger_or_nutrition]}
-                    id="functional-analysis-organism-hunger-or-nutrition"
-                    type="textarea"
-                    label="Hambre o nutrición"
-                    phx-debounce="1000"
-                  />
-                  <.input
-                    field={@functional_analysis_form[:organism_learning_history]}
-                    id="functional-analysis-organism-learning-history"
-                    type="textarea"
-                    label="Historia de aprendizaje"
-                    phx-debounce="1000"
-                  />
-                </div>
-              </fieldset>
-
-              <fieldset class="functional-analysis-section" id="functional-analysis-response">
-                <legend><span>R</span> Respuesta</legend>
-
-                <div class="functional-analysis-grid">
-                  <.input
-                    field={@functional_analysis_form[:response_physiological]}
-                    id="functional-analysis-response-physiological"
-                    type="textarea"
-                    label="Fisiológica"
-                    phx-debounce="1000"
-                  />
-                  <.input
-                    field={@functional_analysis_form[:response_cognitive]}
-                    id="functional-analysis-response-cognitive"
-                    type="textarea"
-                    label="Cognitiva"
-                    phx-debounce="1000"
-                  />
-                  <.input
-                    field={@functional_analysis_form[:response_motor]}
-                    id="functional-analysis-response-motor"
-                    type="textarea"
-                    label="Motora o conductual"
-                    phx-debounce="1000"
-                  />
-                </div>
-              </fieldset>
-
-              <fieldset class="functional-analysis-section" id="functional-analysis-consequences">
-                <legend><span>C</span> Consecuencias</legend>
-
-                <.input
-                  field={@functional_analysis_form[:consequences_short_term]}
-                  id="functional-analysis-consequences-short-term"
-                  type="textarea"
-                  label="A corto plazo"
-                  phx-debounce="1000"
-                />
-                <.input
-                  field={@functional_analysis_form[:consequences_long_term]}
-                  id="functional-analysis-consequences-long-term"
-                  type="textarea"
-                  label="A largo plazo"
-                  phx-debounce="1000"
-                />
-              </fieldset>
-
-              <div class="form-actions functional-analysis-actions">
-                <button
-                  type="submit"
-                  id="save-functional-analysis"
-                  class="button-primary button-primary--sm"
-                >
-                  <.icon name="hero-check" class="size-4" /> Guardar análisis
-                </button>
-              </div>
-            </.form>
-
-            <.form
-              :if={!@draft_tombstoned_at and is_nil(@selected_version)}
-              for={@version_form}
-              id="functional-analysis-version-form"
-              phx-submit="register_functional_analysis_version"
-              class="functional-analysis-version-form"
-            >
-              <div class="functional-analysis-version-form__intro">
-                <span class="pt-eyebrow">Versionado</span>
-                <p class="functional-analysis-version-form__hint">
-                  Registrá una versión para dejar constancia del análisis en este momento.
-                </p>
-              </div>
-              <.input
-                field={@version_form[:change_note]}
-                id="functional-analysis-version-note"
-                type="text"
-                label="Nota del cambio"
-                maxlength="500"
-                placeholder="Qué cambió en esta versión"
-                autocomplete="off"
-              />
-              <div class="functional-analysis-version-form__actions">
-                <button
-                  type="submit"
-                  id="register-functional-analysis-version"
-                  disabled={@ai_proposal_pending}
-                  class="button-secondary button-secondary--sm"
-                >
-                  <.icon name="hero-lock-closed" class="size-4" /> Registrar versión
-                </button>
-              </div>
-            </.form>
-          </div>
-        </aside>
-      </div>
+        ← <span id="patient-alias">{@patient_alias}</span> · Conductas objetivo
+      </.link>
+
+      <header id="clinical-workbench-header" class="fa-head">
+        <span class="fa-eyebrow">Conducta objetivo</span>
+        <h1 id="target-behavior-description" class="fa-title">{@target_behavior_description}</h1>
+      </header>
+
+      <nav id="analysis-steps" class="fa-steps" aria-label="Pasos del análisis">
+        <.link
+          patch={step_path(@patient_id, @target_behavior_id, :evidencias)}
+          id="analysis-step-evidencias"
+          aria-current={@step == :evidencias && "step"}
+          class={["fa-step", @step == :evidencias && "fa-step--active"]}
+        >
+          <span class="fa-step__num" aria-hidden="true">1</span> Evidencias · {@evidence_count}
+        </.link>
+        <.link
+          patch={step_path(@patient_id, @target_behavior_id, :analisis)}
+          id="analysis-step-analisis"
+          aria-current={@step == :analisis && "step"}
+          class={["fa-step", @step == :analisis && "fa-step--active"]}
+        >
+          <span class="fa-step__num" aria-hidden="true">2</span> Análisis funcional
+        </.link>
+      </nav>
+
+      <%= if @step == :evidencias do %>
+        {evidence_step(assigns)}
+      <% else %>
+        {analysis_step(assigns)}
+      <% end %>
     </div>
     """
   end
+
+  # -- Shared pieces of the two step templates --------------------------------
+
+  attr :item, :map, required: true
+
+  defp tombstone_text(assigns) do
+    ~H"""
+    <p class="review-item__text review-item__text--tombstone fa-tombstone">
+      <.icon name="hero-lock-closed" class="size-3" />
+      Eliminado legalmente el {format_datetime(@item.occurred_at)}
+    </p>
+    """
+  end
+
+  # Source line of a cited excerpt: "Mensaje entrante · 24/11", provenance
+  # tag, speaker and audio range for transcripts, and the "new since the
+  # last version" marker.
+  attr :item, :map, required: true
+
+  defp cited_meta(assigns) do
+    ~H"""
+    <div class="fa-meta review-item__source">
+      <span class="fa-meta__source">{cited_source_label(@item)}</span>
+      <span
+        :if={cited_provenance(@item)}
+        class={["fa-tag", provenance_class(cited_provenance(@item))]}
+      >
+        {cited_provenance(@item)}
+      </span>
+      <span
+        :if={@item.speaker}
+        class={["fa-mono", "badge--speaker", "badge--speaker-#{@item.speaker}"]}
+      >
+        {speaker_label(@item.speaker)}
+      </span>
+      <span :if={@item.speaker} class="fa-mono suggested-candidate-card__audio">
+        {AudioMarker.format_range(@item.audio_start_seconds, @item.audio_end_seconds)}
+      </span>
+      <span
+        :if={Map.get(@item, :new_evidence?, false)}
+        id={"new-evidence-marker-#{@item.id}"}
+        class="fa-tag fa-tag--new badge--new-evidence"
+      >
+        Nueva evidencia citada
+      </span>
+    </div>
+    """
+  end
+
+  # Header of a search result or suggested fragment (both are retrieval
+  # candidates with the same shape).
+  attr :candidate, :map, required: true
+  attr :cited, :boolean, default: false
+  attr :cited_id, :string, default: nil
+
+  defp candidate_meta(assigns) do
+    ~H"""
+    <header class="fa-meta suggested-candidate-card__meta">
+      <span class="fa-meta__source">
+        <span class="badge--source-kind">{source_kind_label(@candidate.source_resource_type)}</span>
+        ·
+        <time
+          datetime={format_iso_datetime(@candidate.source_occurred_at)}
+          title={format_datetime(@candidate.source_occurred_at)}
+          class="suggested-candidate-card__time"
+        >
+          {short_date(@candidate.source_occurred_at)}
+        </time>
+      </span>
+      <span
+        :if={@candidate.source_resource_type == "clinical_note"}
+        class="fa-tag fa-tag--neutral"
+      >
+        registro profesional
+      </span>
+      <span
+        :if={@candidate.speaker}
+        class={["fa-mono", "badge--speaker", "badge--speaker-#{@candidate.speaker}"]}
+      >
+        {speaker_label(@candidate.speaker)}
+      </span>
+      <span :if={@candidate.speaker} class="fa-mono suggested-candidate-card__audio">
+        {AudioMarker.format_range(@candidate.audio_start_seconds, @candidate.audio_end_seconds)}
+      </span>
+      <span class={[
+        "fa-affinity",
+        "badge--affinity",
+        "badge--affinity-#{@candidate.affinity_tier}"
+      ]}>
+        {@candidate.affinity_badge.label}
+      </span>
+      <span :if={@cited} id={@cited_id} class="fa-added">
+        <.icon name="hero-check" class="size-4" /> Agregada
+      </span>
+    </header>
+    """
+  end
+
+  defp cited_source_label(%{source: {:ok, %{kind: :clinical_note, occurred_at: at}}}),
+    do: "Nota clínica · #{short_date(at)}"
+
+  defp cited_source_label(%{source: {:ok, %{kind: :message, occurred_at: at, reference: ref}}}),
+    do:
+      "#{evidence_source_type_label(%{kind: :message, direction: ref[:direction]})} · #{short_date(at)}"
+
+  defp cited_source_label(%{source: {:ok, %{kind: :session_transcript, occurred_at: at}}}),
+    do: "Transcripción de sesión · #{short_date(at)}"
+
+  defp cited_source_label(_item), do: "Fuente no disponible"
+
+  defp cited_provenance(%{source: {:ok, %{kind: :message, reference: ref}}}),
+    do: evidence_source_provenance(%{kind: :message, behavior_type: ref[:behavior_type]})
+
+  defp cited_provenance(%{source: {:ok, %{kind: :clinical_note}}}), do: "registro profesional"
+  defp cited_provenance(_item), do: nil
+
+  defp provenance_class("espontáneo"), do: "fa-tag--spontaneous"
+  defp provenance_class("provocado"), do: "fa-tag--elicited"
+  defp provenance_class("respuesta de crisis"), do: "fa-tag--crisis"
+  defp provenance_class(_provenance), do: "fa-tag--neutral"
+
+  defp proposal_status_text(status) when status in ["pending", "edited"],
+    do: "Provisional · #{status_label(status)}"
+
+  defp proposal_status_text(status), do: String.capitalize(status_label(status))
+
+  defp count_label(1, singular, _plural), do: "1 #{singular}"
+  defp count_label(count, _singular, plural), do: "#{count} #{plural}"
+
+  defp version_author(version) do
+    case version.professional do
+      %{full_name: full_name, email: email} -> full_name || email
+      _other -> nil
+    end
+  end
+
+  defp short_date(%DateTime{} = datetime), do: Calendar.strftime(datetime, "%d/%m")
+  defp short_date(_datetime), do: ""
+
+  defp long_date(%DateTime{} = datetime), do: Calendar.strftime(datetime, "%d/%m/%Y")
+  defp long_date(_datetime), do: ""
 end

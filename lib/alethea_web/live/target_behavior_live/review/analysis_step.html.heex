@@ -1,0 +1,535 @@
+<%!-- Paso 2 · Análisis funcional (odd/tasks/app-redesign.md S14, Analisis.dc.html) --%>
+<div id="analysis-step" class="fa-analysis">
+  <section id="analysis-evolution" class="fa-evolution" aria-label="Evolución del análisis">
+    <h2 class="fa-h3">Evolución del análisis</h2>
+
+    <ol
+      id="functional-analysis-version-selector"
+      class="fa-evolution__list"
+      role="group"
+      aria-label="Versiones registradas"
+    >
+      <li :for={version <- versions_oldest_first(@version_summaries)} class="fa-evolution__item">
+        <button
+          type="button"
+          id={"functional-analysis-version-option-#{version.id}"}
+          phx-click="select_functional_analysis_version"
+          phx-value-id={version.id}
+          disabled={@draft_generation_pending}
+          aria-pressed={to_string(@selected_version && @selected_version.id == version.id)}
+          class={[
+            "fa-version",
+            @selected_version && @selected_version.id == version.id && "fa-version--selected"
+          ]}
+        >
+          <span class="fa-version__title">
+            <span class="fa-dot fa-dot--registered" aria-hidden="true"></span>
+            Versión {version.version_number}
+          </span>
+          <span class="fa-version__meta">
+            {long_date(version.inserted_at)} · {version_author(version)}
+          </span>
+          <span class="fa-version__note">{version.change_note}</span>
+        </button>
+      </li>
+
+      <li class="fa-evolution__item">
+        <button
+          type="button"
+          id="functional-analysis-working-draft-option"
+          phx-click="select_functional_analysis_version"
+          phx-value-id="working-draft"
+          disabled={@draft_generation_pending}
+          aria-pressed={to_string(is_nil(@selected_version))}
+          class={["fa-version", is_nil(@selected_version) && "fa-version--selected"]}
+        >
+          <span class="fa-version__title">
+            <span class="fa-dot fa-dot--draft" aria-hidden="true"></span> Borrador de trabajo
+          </span>
+          <span class="fa-version__meta">
+            <span id="draft-status-label">{draft_status_label(@draft_status)}</span>
+            <span :if={@draft_status != :tombstoned}>· todavía sin registrar</span>
+          </span>
+          <span class="fa-version__note">
+            {if is_nil(@selected_version),
+              do: "Es el que estás editando abajo.",
+              else: "Volvé al borrador para seguir editando."}
+          </span>
+        </button>
+      </li>
+
+      <li class="fa-evolution__item">
+        <button
+          type="button"
+          id="start-new-analysis"
+          phx-click="start_new_analysis"
+          disabled={
+            @version_summaries == [] or @draft_generation_pending or @draft_tombstoned_at != nil
+          }
+          class="fa-version fa-version--new"
+        >
+          <span class="fa-version__title">
+            <.icon name="hero-plus" class="size-4" /> Nuevo análisis
+          </span>
+          <span class="fa-version__note">
+            Parte del último registrado y deja el anterior como constancia.
+          </span>
+        </button>
+      </li>
+    </ol>
+  </section>
+
+  <section
+    id="workbench-editor-panel"
+    class="fa-editor"
+    aria-label="Análisis funcional E-O-R-C"
+  >
+    <div class="fa-editor__head">
+      <div class="fa-editor__heading">
+        <h2 class="fa-h2">Análisis funcional E-O-R-C</h2>
+        <span class="fa-muted">
+          Borrador de trabajo · escribí en cualquier campo, se guarda solo ·
+          <span id="editor-draft-status" class={["fa-status", "fa-status--#{@draft_status}"]}>
+            {draft_status_label(@draft_status)}
+          </span>
+        </span>
+      </div>
+
+      <button
+        :if={!@draft_tombstoned_at and is_nil(@selected_version)}
+        type="button"
+        id="generate-functional-analysis-draft"
+        phx-click="generate_functional_analysis_draft"
+        disabled={@draft_generation_pending or @ai_proposal_pending or !@has_sufficient_evidence}
+        class="fa-btn"
+      >
+        {if @draft_generation_pending,
+          do: "Generando borrador…",
+          else: "Generar borrador E-O-R-C con IA"}
+      </button>
+    </div>
+
+    <div :if={@draft_tombstoned_at} id="draft-tombstone" class="fa-tombstone fa-notice">
+      <.icon name="hero-lock-closed" class="size-3" />
+      Eliminado legalmente el {format_datetime(@draft_tombstoned_at)}
+    </div>
+
+    <section
+      :if={@selected_version}
+      id="functional-analysis-version-view"
+      class="fa-version-view"
+    >
+      <div class="fa-version-view__head">
+        <div class="fa-editor__heading">
+          <h3 class="fa-h3">Versión {@selected_version.version_number}</h3>
+          <span class="fa-muted">
+            <span id="functional-analysis-version-view-author">
+              {version_author(@selected_version)}
+            </span>
+            ·
+            <span id="functional-analysis-version-view-date">
+              {format_datetime(@selected_version.inserted_at)}
+            </span>
+          </span>
+        </div>
+
+        <div
+          :if={!@draft_tombstoned_at}
+          id="functional-analysis-version-actions"
+          class="fa-actions"
+        >
+          <button
+            :if={!@continue_confirmation_pending}
+            type="button"
+            id="functional-analysis-version-continue"
+            phx-click="request_continue_from_version"
+            class="fa-btn fa-btn--dark"
+          >
+            Continuar desde esta versión
+          </button>
+        </div>
+      </div>
+
+      <div
+        :if={@continue_confirmation_pending}
+        id="functional-analysis-version-continue-confirmation"
+        class="fa-confirm"
+        role="alert"
+      >
+        <p id="functional-analysis-version-continue-warning">
+          El borrador de trabajo actual será reemplazado por el contenido de la Versión {@selected_version.version_number}. La versión histórica no se modifica y no se registra una versión nueva.
+        </p>
+
+        <div class="fa-actions">
+          <button
+            type="button"
+            id="functional-analysis-version-continue-confirm"
+            phx-click="confirm_continue_from_version"
+            class="fa-btn fa-btn--dark"
+          >
+            Reemplazar borrador
+          </button>
+          <button
+            type="button"
+            id="functional-analysis-version-continue-cancel"
+            phx-click="cancel_continue_from_version"
+            class="fa-btn"
+          >
+            Cancelar
+          </button>
+        </div>
+      </div>
+
+      <section
+        :if={
+          @selected_version_content &&
+            @selected_version_content.previous_notes not in [nil, ""]
+        }
+        id="functional-analysis-version-view-previous-notes"
+        class="fa-previous-notes"
+      >
+        <h4 class="fa-h4">Notas anteriores</h4>
+        <pre class="fa-previous-notes__content previous-notes__content">{@selected_version_content.previous_notes}</pre>
+      </section>
+
+      <div class="fa-quadrants">
+        <fieldset :for={{letter, legend, fields} <- version_view_sections()} class="fa-quadrant">
+          <legend class="fa-quadrant__legend">
+            <span class="fa-quadrant__letter" aria-hidden="true">{letter}</span> {legend}
+          </legend>
+
+          <div :for={{field, label} <- fields} id={version_view_field_id(field)} class="fa-field">
+            <span class="fa-field__label">{label}</span>
+            <div class="fa-field__value">
+              {@selected_version_content && Map.get(@selected_version_content, field)}
+            </div>
+          </div>
+        </fieldset>
+      </div>
+
+      <div id="functional-analysis-version-view-change-note" class="fa-field">
+        <span class="fa-field__label">Nota del cambio</span>
+        <div class="fa-field__value">{@selected_version.change_note}</div>
+      </div>
+    </section>
+
+    <div
+      :if={
+        @draft_status == :empty and !@draft_tombstoned_at and is_nil(@selected_version) and
+          !@ai_proposal_pending
+      }
+      id="empty-draft"
+      class="fa-empty"
+    >
+      <p class="fa-empty__title empty-state__title">Sin análisis funcional guardado</p>
+      <p class="fa-muted">Completá únicamente los campos respaldados por la revisión clínica.</p>
+    </div>
+
+    <div
+      :if={@ai_proposal_pending and !@draft_tombstoned_at and is_nil(@selected_version)}
+      id="ai-proposal-banner"
+      class="fa-ai-banner"
+      role="region"
+      aria-label="Propuesta de revisión IA"
+    >
+      <span id="ai-proposal-banner-badge" class="fa-proposal__status">
+        Propuesta IA pendiente
+      </span>
+
+      <p id="ai-proposal-banner-text">
+        Revisión propuesta en base al borrador y la evidencia citada. Podés editarla directamente en los campos. El autoguardado está pausado hasta que decidas aplicarla.
+      </p>
+
+      <div class="fa-actions" id="ai-proposal-actions">
+        <button
+          type="button"
+          id="apply-ai-proposal"
+          phx-click="apply_ai_proposal"
+          class="fa-btn fa-btn--dark"
+        >
+          Aplicar propuesta
+        </button>
+        <button
+          type="button"
+          id="discard-ai-proposal"
+          phx-click="discard_ai_proposal"
+          class="fa-btn fa-btn--amber"
+        >
+          Descartar
+        </button>
+      </div>
+    </div>
+
+    <.form
+      :if={!@draft_tombstoned_at and is_nil(@selected_version)}
+      for={@functional_analysis_form}
+      id="functional-analysis-form"
+      phx-change="change_functional_analysis"
+      phx-submit="save_functional_analysis"
+      class="fa-form"
+    >
+      <.input field={@functional_analysis_form[:previous_notes]} type="hidden" />
+      <section
+        :if={@functional_analysis_form[:previous_notes].value not in [nil, ""]}
+        id="previous-notes"
+        class="fa-previous-notes"
+        aria-labelledby="previous-notes-title"
+      >
+        <h3 id="previous-notes-title" class="fa-h4">Notas anteriores</h3>
+        <p class="fa-muted">
+          Este texto se preservó del borrador anterior de texto libre y no se clasificó automáticamente. Usalo como referencia para ubicar manualmente su contenido en E/O/R/C.
+        </p>
+        <pre class="fa-previous-notes__content previous-notes__content">{@functional_analysis_form[:previous_notes].value}</pre>
+      </section>
+
+      <div class="fa-quadrants">
+        <fieldset class="fa-quadrant" id="functional-analysis-antecedents">
+          <legend class="fa-quadrant__legend">
+            <span class="fa-quadrant__letter" aria-hidden="true">E</span> Antecedentes
+          </legend>
+          <.input
+            field={@functional_analysis_form[:antecedents_distal]}
+            id="functional-analysis-antecedents-distal"
+            type="textarea"
+            label="Antecedentes distales"
+            rows="3"
+            phx-debounce="1000"
+          />
+          <.input
+            field={@functional_analysis_form[:antecedents_immediate]}
+            id="functional-analysis-antecedents-immediate"
+            type="textarea"
+            label="Antecedentes inmediatos"
+            rows="3"
+            phx-debounce="1000"
+          />
+        </fieldset>
+
+        <fieldset class="fa-quadrant" id="functional-analysis-organism">
+          <legend class="fa-quadrant__legend">
+            <span class="fa-quadrant__letter" aria-hidden="true">O</span> Organismo
+          </legend>
+          <div class="fa-quadrant__grid">
+            <.input
+              field={@functional_analysis_form[:organism_sleep]}
+              id="functional-analysis-organism-sleep"
+              type="textarea"
+              label="Sueño"
+              rows="3"
+              phx-debounce="1000"
+            />
+            <.input
+              field={@functional_analysis_form[:organism_pain_or_discomfort]}
+              id="functional-analysis-organism-pain-or-discomfort"
+              type="textarea"
+              label="Dolor o malestar"
+              rows="3"
+              phx-debounce="1000"
+            />
+            <.input
+              field={@functional_analysis_form[:organism_hunger_or_nutrition]}
+              id="functional-analysis-organism-hunger-or-nutrition"
+              type="textarea"
+              label="Hambre o nutrición"
+              rows="3"
+              phx-debounce="1000"
+            />
+            <.input
+              field={@functional_analysis_form[:organism_learning_history]}
+              id="functional-analysis-organism-learning-history"
+              type="textarea"
+              label="Historia de aprendizaje"
+              rows="3"
+              phx-debounce="1000"
+            />
+          </div>
+        </fieldset>
+
+        <fieldset class="fa-quadrant" id="functional-analysis-response">
+          <legend class="fa-quadrant__legend">
+            <span class="fa-quadrant__letter" aria-hidden="true">R</span> Respuesta
+          </legend>
+          <.input
+            field={@functional_analysis_form[:response_physiological]}
+            id="functional-analysis-response-physiological"
+            type="textarea"
+            label="Fisiológica"
+            rows="2"
+            phx-debounce="1000"
+          />
+          <.input
+            field={@functional_analysis_form[:response_cognitive]}
+            id="functional-analysis-response-cognitive"
+            type="textarea"
+            label="Cognitiva"
+            rows="2"
+            phx-debounce="1000"
+          />
+          <.input
+            field={@functional_analysis_form[:response_motor]}
+            id="functional-analysis-response-motor"
+            type="textarea"
+            label="Motora o conductual"
+            rows="2"
+            phx-debounce="1000"
+          />
+        </fieldset>
+
+        <fieldset class="fa-quadrant" id="functional-analysis-consequences">
+          <legend class="fa-quadrant__legend">
+            <span class="fa-quadrant__letter" aria-hidden="true">C</span> Consecuencias
+          </legend>
+          <.input
+            field={@functional_analysis_form[:consequences_short_term]}
+            id="functional-analysis-consequences-short-term"
+            type="textarea"
+            label="A corto plazo"
+            rows="3"
+            phx-debounce="1000"
+          />
+          <.input
+            field={@functional_analysis_form[:consequences_long_term]}
+            id="functional-analysis-consequences-long-term"
+            type="textarea"
+            label="A largo plazo"
+            rows="3"
+            phx-debounce="1000"
+          />
+        </fieldset>
+      </div>
+
+      <div class="fa-actions fa-actions--end">
+        <button type="submit" id="save-functional-analysis" class="fa-btn fa-btn--dark fa-btn--lg">
+          Guardar análisis
+        </button>
+      </div>
+    </.form>
+
+    <.form
+      :if={!@draft_tombstoned_at and is_nil(@selected_version)}
+      for={@version_form}
+      id="functional-analysis-version-form"
+      phx-submit="register_functional_analysis_version"
+      class="fa-versioning"
+    >
+      <div class="fa-versioning__intro">
+        <span class="fa-strong">Versionado</span>
+        <p class="fa-muted">
+          Registrá una versión para dejar constancia del análisis en este momento.
+        </p>
+      </div>
+      <div class="fa-versioning__note">
+        <.input
+          field={@version_form[:change_note]}
+          id="functional-analysis-version-note"
+          type="text"
+          label="Nota del cambio"
+          maxlength="500"
+          placeholder="Qué cambió en esta versión"
+          autocomplete="off"
+        />
+      </div>
+      <button
+        type="submit"
+        id="register-functional-analysis-version"
+        disabled={@ai_proposal_pending}
+        class="fa-btn"
+      >
+        Registrar versión
+      </button>
+    </.form>
+  </section>
+
+  <section id="analysis-evidence" class="fa-sources" aria-label="Evidencias de este análisis">
+    <div class="fa-sources__head">
+      <div class="fa-editor__heading">
+        <h2 class="fa-h2">Evidencias de este análisis</h2>
+        <span id="analysis-evidence-counts" class="fa-muted">
+          {count_label(@evidence_count, "cita", "citas")} · {count_label(
+            @observation_count,
+            "observación",
+            "observaciones"
+          )} · {count_label(
+            @accepted_proposal_count,
+            "propuesta de IA aceptada",
+            "propuestas de IA aceptadas"
+          )}
+        </span>
+      </div>
+      <.link
+        patch={step_path(@patient_id, @target_behavior_id, :evidencias)}
+        id="search-more-evidence"
+        class="fa-btn"
+      >
+        Buscar más evidencia
+      </.link>
+    </div>
+
+    <div class="fa-sources__grid">
+      <div id="analysis-evidence-items" phx-update="stream" class="fa-contents">
+        <article
+          :for={{dom_id, item} <- @streams.evidence_items}
+          id={dom_id}
+          class={["fa-source-card review-item", review_item_class(item.kind)]}
+        >
+          <%= if item.kind == :legally_deleted do %>
+            <span class="fa-meta__source">Registro eliminado legalmente</span>
+            <.tombstone_text item={item} />
+          <% else %>
+            <.cited_meta item={item} />
+            <p class="fa-source-card__text review-item__text">“{item.text}”</p>
+          <% end %>
+        </article>
+      </div>
+
+      <div id="analysis-observation-items" phx-update="stream" class="fa-contents">
+        <article
+          :for={{dom_id, item} <- @streams.observation_items}
+          id={dom_id}
+          class={[
+            "fa-source-card fa-source-card--observation review-item",
+            review_item_class(item.kind)
+          ]}
+        >
+          <%= if item.kind == :legally_deleted do %>
+            <span class="fa-meta__source">Registro eliminado legalmente</span>
+            <.tombstone_text item={item} />
+          <% else %>
+            <span class="fa-meta__source badge--uncited">Observación del clínico · sin cita</span>
+            <p class="fa-source-card__text review-item__text">{item.text}</p>
+          <% end %>
+        </article>
+      </div>
+
+      <div id="analysis-proposal-items" phx-update="stream" class="fa-contents">
+        <article
+          :for={{dom_id, item} <- @streams.proposal_items}
+          id={dom_id}
+          hidden={item.kind == :ai_proposal and item.status != "accepted"}
+          class={[
+            "fa-source-card fa-source-card--proposal review-item",
+            review_item_class(item.kind)
+          ]}
+        >
+          <%= if item.kind == :legally_deleted do %>
+            <span class="fa-meta__source">Registro eliminado legalmente</span>
+            <.tombstone_text item={item} />
+          <% else %>
+            <span class="fa-meta__source fa-meta__source--amber badge--provisional">
+              Propuesta de IA · {status_label(item.status)}
+            </span>
+            <p class="fa-source-card__text review-item__text">{item.text}</p>
+          <% end %>
+        </article>
+      </div>
+    </div>
+
+    <p
+      :if={@evidence_count == 0 and @observation_count == 0 and @accepted_proposal_count == 0}
+      id="analysis-evidence-empty"
+      class="fa-muted"
+    >
+      Todavía no hay evidencias para este análisis.
+    </p>
+  </section>
+</div>
