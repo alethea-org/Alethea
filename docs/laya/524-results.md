@@ -102,15 +102,58 @@ At its validation threshold (0.15), by category: clear match 1.00, near miss
 0.82). Calibration: ECE 0.044, Brier 0.028 (Laya 0.097 / 0.119). Latency over
 the API: p50 268 ms, p95 369 ms, max 782 ms (Laya local p50 39-63 ms).
 
+## Round 2 (T5): pushing fine-tuned Laya toward Jev
+
+Every config and the threshold were chosen on a new hard synthetic validation
+set (`services/laya_sidecar/data/trigger_val_hard.json`: 121 cases / 183
+pairs, near misses on the same topic, slang, negation, past vs present, third
+person, multi-trigger, 4 validation-only topics), disjoint from the eval set
+and the training data. The eval set was read once, for the final candidate.
+
+Round-2 data (`trigger_train.csv`, `build_trigger_dataset.py --version 2`):
+4,183 pairs (44 % positive), adding slang positives, hard near misses per
+topic, 8 training-only topics and reported-speech / past-tense negatives.
+
+| config | change | hard-val selection | thr | P / R | near miss | val-only | ECE |
+|---|---|---|---|---|---|---|---|
+| round-1 checkpoint | — | 0.719 | 0.65 | 0.63 / 0.86 | 0.62 | 0.75 | 0.21 |
+| A | round-2 data, soft-ce, 3 epochs | 0.818 | 0.95 | 0.80 / 0.72 | 0.89 | 0.75 | 0.20 |
+| B | A + prompt "Condición indicada por el profesional: {condition}. ¿El paciente cuenta que esto le pasa a él mismo, ahora o recientemente?" | 0.826 | 0.35 | 0.71 / 0.77 | 0.85 | 0.75 | 0.17 |
+| **C** | B + label smoothing 0.1 | **0.835** | 0.90 | 0.84 / 0.72 | 0.94 | 0.75 | 0.11 |
+| D | C + encoder LR 5e-5 | 0.835 | 0.90 | 0.74 / 0.79 | 0.83 | 0.67 | 0.16 |
+| E | C + 5 epochs | stopped by the user in epoch 1 (machine overheating) | | | | | |
+
+C and D tie on selection; the pre-declared tie-break (hard-val F1, the same
+order the threshold search uses) picks C (0.773 vs 0.762).
+
+### Final candidate (C) on the eval set — eval run 1 of 3
+
+| | selection | P | R | ECE | held-out selection | near miss | p50 latency |
+|---|---|---|---|---|---|---|---|
+| Laya round 2 (C) at 0.90 (hard-val pick) | 0.861 | 0.860 | 0.801 | 0.060 | 0.68 | 0.93 | 27 ms (MPS) |
+| Laya round 1 at 0.55 | 0.857 | 0.785 | 0.877 | 0.097 | 0.82 | 0.76 | 39 ms (MPS) |
+| Jev at 0.55 | 0.971 | 0.942 | 0.993 | 0.044 | — | — | 268 ms (API) |
+| Jev at 0.15 (its validation pick) | 0.943 | 0.829 | 0.993 | 0.044 | 0.88 | 0.84 | 268 ms (API) |
+
+Round 2 cuts false triggers (precision 0.79 → 0.86, near misses 0.76 → 0.93)
+and halves calibration error, but loses recall (0.88 → 0.80) and generalizes
+worse to unseen topics (held-out selection 0.82 → 0.68). The hard-val
+threshold (0.90) is also on the conservative side for the eval set: at 0.50
+the same checkpoint scores selection 0.885 / P 0.86 / R 0.88 (read after the
+run, not used to choose anything). In every row Laya stays well below Jev on
+selection and recall.
+
 ## Decision for #524 (draft, not posted)
 
-Laya fine-tuned on synthetic data does **not** reach Jev: Jev leads on
-selection (0.97 vs 0.86 at 0.55), recall (0.99 vs 0.88), near misses and
-calibration at every threshold. Per the issue ("Si Laya no alcanza a Jev, se
-cierra la issue con los números y se mantiene Jev"), Jev stays the default.
-The Laya adapter and sidecar stay in the tree, opt-in
-(`TRIGGER_MATCHER_PROVIDER=laya`), for a second training round with more
-near-miss pairs and for the speaker-role task of #527.
+Fine-tuned Laya does **not** reach Jev after two rounds: best eval selection
+0.861 and recall 0.801 at its chosen threshold against Jev's 0.971 / 0.993.
+Per the issue ("Si Laya no alcanza a Jev, se cierra la issue con los números y
+se mantiene Jev"), Jev stays the default. The Laya adapter and sidecar stay
+opt-in (`TRIGGER_MATCHER_PROVIDER=laya`) with the round-1 checkpoint and its
+0.55 threshold: round 2 trades recall and unseen-topic transfer for precision,
+so it is not shipped. The most promising next lever is labeling synthetic
+messages with Jev's probabilities (distillation), which needs the user's
+TypeSafe key and consent; it was not done.
 
 ## Reproduce
 

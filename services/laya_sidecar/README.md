@@ -45,6 +45,10 @@ is the trained prompt.
 - `data/trigger_eval_extended.json`: the ~200-case hand-labeled evaluation
   set (includes the #449 fixture). Never used for training; the generator
   refuses to write a CSV that shares a message or a held-out condition with it.
+- `data/trigger_val_hard.json`: hard synthetic validation set (round 2) that
+  chooses training configs and the threshold (`eval_trigger.py --hard-val
+  --hard-val-only` never reads the eval set). `build_trigger_dataset.py
+  --version 1` regenerates the round-1 data.
 - `training/train_trigger.py`: splits the CSV by message (85 % train, 15 %
   validation), writes `laya-train` JSONL and runs `laya-train`.
 - `training/eval_trigger.py`: picks the global threshold on the validation
