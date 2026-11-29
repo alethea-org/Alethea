@@ -1447,16 +1447,9 @@ defmodule AletheaWeb.DashboardLive do
         {%{}, []}
       else
         patient_id = socket.assigns.selected_patient.id
-        ids = Enum.map(messages, & &1.id)
 
         emotions =
-          Alethea.Repo.all(
-            from(e in Alethea.Clinical.EmotionAnalysis,
-              where: e.message_id in ^ids,
-              select: {e.message_id, e.dominant_label}
-            )
-          )
-          |> Map.new()
+          messages |> Enum.map(& &1.id) |> Alethea.Clinical.dominant_emotions_for_messages()
 
         oldest = List.first(messages).timestamp
 

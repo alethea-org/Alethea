@@ -931,6 +931,22 @@ defmodule Alethea.Clinical do
     end
   end
 
+  @doc """
+  The dominant emotion label of each given message that has an analysis,
+  as `%{message_id => label}`. Reads metadata only; nothing is decrypted.
+  """
+  @spec dominant_emotions_for_messages([binary()]) :: %{binary() => String.t()}
+  def dominant_emotions_for_messages([]), do: %{}
+
+  def dominant_emotions_for_messages(message_ids) do
+    from(e in EmotionAnalysis,
+      where: e.message_id in ^message_ids,
+      select: {e.message_id, e.dominant_label}
+    )
+    |> Repo.all()
+    |> Map.new()
+  end
+
   def list_session_messages(session_id) do
     Repo.all(
       from(m in Message,
