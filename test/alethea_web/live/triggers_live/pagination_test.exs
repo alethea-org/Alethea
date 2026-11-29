@@ -95,7 +95,7 @@ defmodule AletheaWeb.TriggersLive.PaginationTest do
       {:ok, view, html} = live(conn, ~p"/patients/#{ctx.patient.id}/triggers")
 
       assert count_rows(html, "active-trigger") == 20
-      assert has_element?(view, "#active-triggers.scroll-panel")
+      assert has_element?(view, "#active-triggers-column #active-triggers.tg-list")
       assert has_element?(view, "#load-more-active-triggers", "Cargar más")
 
       html = view |> element("#load-more-active-triggers") |> render_click()
@@ -123,7 +123,7 @@ defmodule AletheaWeb.TriggersLive.PaginationTest do
 
       assert count_rows(html, "reactive-trigger") == 20
       assert count_rows(html, "active-trigger") == 0
-      assert has_element?(view, "#reactive-triggers.scroll-panel")
+      assert has_element?(view, "#reactive-triggers-column #reactive-triggers.tg-list")
       assert has_element?(view, "#load-more-reactive-triggers", "Cargar más")
       assert has_element?(view, "#active-triggers-empty")
 
@@ -151,7 +151,7 @@ defmodule AletheaWeb.TriggersLive.PaginationTest do
       {:ok, view, html} = live(conn, ~p"/patients/#{ctx.patient.id}/triggers")
 
       assert count_rows(html, "firing") == 20
-      assert has_element?(view, "#trigger-firings.scroll-panel")
+      assert has_element?(view, "#trigger-firings-section #trigger-firings")
       assert has_element?(view, "#load-more-firings", "Cargar más")
 
       html = view |> element("#load-more-firings") |> render_click()

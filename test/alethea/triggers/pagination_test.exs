@@ -214,6 +214,75 @@ defmodule Alethea.Triggers.PaginationTest do
       other = fixture_professional_and_patient()
       assert {:error, :unauthorized} = Triggers.list_firings_page(professional, other.patient.id)
     end
+
+    test "each sent firing carries the text the patient received, not the trigger's current text",
+         %{professional: professional, patient: patient} do
+      {:ok, dek} = Clinical.patient_dek(patient, "test_pagination")
+      {:ok, current_text} = PatientVault.encrypt("Texto editado despues", dek)
+      {:ok, sent_text} = PatientVault.encrypt("Texto que recibio el paciente", dek)
+
+      trigger =
+        insert_trigger!(professional, patient, "active", 1, %{approved_text: current_text})
+
+      message =
+        %Alethea.Clinical.Message{
+          patient_id: patient.id,
+          trigger_id: trigger.id,
+          direction: "outbound",
+          behavior_type: "elicited",
+          encrypted_content: sent_text,
+          timestamp: @base
+        }
+        |> Repo.insert!()
+
+      %TriggerFiring{}
+      |> TriggerFiring.changeset(%{
+        trigger_id: trigger.id,
+        message_id: message.id,
+        status: "fired",
+        fired_at: @base,
+        scheduled_at: @base
+      })
+      |> Repo.insert!()
+
+      skipped = insert_firing!(trigger, 1)
+
+      assert {:ok, %{entries: entries}} = Triggers.list_firings_page(professional, patient.id)
+
+      sent = Enum.find(entries, &(&1.message_id == message.id))
+      assert sent.sent_text == "Texto que recibio el paciente"
+      assert Enum.find(entries, &(&1.id == skipped.id)).sent_text == nil
+    end
+
+    test "a reactive firing never shows the patient's inbound message as sent text",
+         %{professional: professional, patient: patient} do
+      {:ok, dek} = Clinical.patient_dek(patient, "test_pagination")
+      {:ok, inbound_text} = PatientVault.encrypt("Hoy discuti con mi padre", dek)
+
+      trigger = insert_trigger!(professional, patient, "reactive", 1)
+
+      inbound =
+        %Alethea.Clinical.Message{
+          patient_id: patient.id,
+          direction: "inbound",
+          encrypted_content: inbound_text,
+          timestamp: @base
+        }
+        |> Repo.insert!()
+
+      %TriggerFiring{}
+      |> TriggerFiring.changeset(%{
+        trigger_id: trigger.id,
+        message_id: inbound.id,
+        status: "fired",
+        kind: "reactive",
+        fired_at: @base
+      })
+      |> Repo.insert!()
+
+      assert {:ok, %{entries: [firing]}} = Triggers.list_firings_page(professional, patient.id)
+      assert firing.sent_text == nil
+    end
   end
 
   describe "existing list functions without opts (unchanged)" do

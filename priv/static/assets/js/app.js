@@ -41,6 +41,15 @@ const ConsultationScroll = {
   },
 };
 
+// Journaling chat — opens on the newest message: when the decrypted log
+// mounts, its scroll starts at the bottom. Later updates (loading older
+// messages, highlighting a session) leave the scroll where it is.
+const ChatPinnedToBottom = {
+  mounted() {
+    this.el.scrollTop = this.el.scrollHeight;
+  },
+};
+
 // Consultation chat — composer behavior: Enter sends (Shift+Enter inserts a
 // newline) and the textarea auto-grows up to 160px.
 const ConsultationComposer = {
@@ -412,7 +421,13 @@ const PaddleCheckout = {
 let csrfToken = document.querySelector("meta[name='csrf-token']").getAttribute("content");
 let liveSocket = new LiveView.LiveSocket("/live", Phoenix.Socket, {
   params: { _csrf_token: csrfToken },
-  hooks: { ConsultationScroll, ConsultationComposer, PaddleCheckout, SessionRecorder },
+  hooks: {
+    ConsultationScroll,
+    ConsultationComposer,
+    ChatPinnedToBottom,
+    PaddleCheckout,
+    SessionRecorder,
+  },
 });
 
 // Page loading indicator — a thin progress bar along the top edge while

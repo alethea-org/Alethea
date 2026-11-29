@@ -1,460 +1,617 @@
 <%!-- ═══════════════════════════════════════════════════════════
-     Alethea · Dashboard — one LiveView, two screens.
+     Alethea · Dashboard — one LiveView, two screens
+     (odd/tasks/app-redesign.md, prototypes Main / Patient / PatientEmpty /
+     Journaling / Conductas / Chat .dc.html).
 
-       • My week, always on top: header, critical-alert chips and the
-         week agenda (the selected patient's slot is highlighted). The
-         professional-scoped bot settings show only with no patient open.
-       • Patient view (`/dashboard/patients/:id/:tab`), below the week:
-         the patient's name, the switcher and a tab bar.
-         Tabs switch with `live_patch`; `@tab` picks the section:
-         resumen · conversacion · chat-clinico · notas · sesiones ·
-         triggers · conductas · configuracion. Chat clínico, notas,
-         sesiones and triggers are their own LiveViews rendered as
-         children (`live_render`), so their processes, PubSub and hooks
-         keep working unchanged.
+       • Mi semana (`/dashboard`): date, "Tu semana", the 7-day agenda,
+         one urgent card per urgent patient, the next session as the large
+         card and the following ones as small cards, and a dashed row per
+         patient who never wrote.
+       • Patient view (`/dashboard/patients/:id/:tab`): back link, header
+         and the tab bar. Historia clínica, Sesiones grabadas, Triggers and
+         Chat clínico are their own LiveViews rendered as children
+         (`live_render`), so their processes, PubSub and hooks keep working.
 
-     Every class in this template is defined in `editorial.css`. The
-     page loads no CSS framework, so a class that is not there paints
-     nothing.
+     The look lives in `redesign-shell.css` (`rs-*` classes) on top of the
+     editorial tokens.
 ═══════════════════════════════════════════════════════════════ --%>
-<div class="pt ptd-wrap">
-  <%!-- ── Header — only the notification bell; the professional's name
-       already lives in the app chrome. ── --%>
-  <div class="ptd-head ptd-head--bare">
-    <div class="page-head__actions">
-      <.live_component
-        module={NotificationCenter}
-        id="notification-center"
-        professional_id={@current_professional.id}
-      />
-    </div>
-  </div>
-  <%!-- ── Triage strip — critical alerts as chips ── --%>
-  <%= if @critical_patients != [] do %>
-    <div class="pta-triage">
-      <span class="pt-eyebrow pt-eyebrow--danger">Alertas críticas</span>
-      <.link
-        :for={patient <- @critical_patients}
-        patch={~p"/dashboard/patients/#{patient.id}"}
-        class="pta-chip pta-chip--risk"
-      >
-        <span class="pt-avatar pt-avatar--risk" style="width:24px; height:24px; font-size:10px;">
-          {initials(patient.alias)}
-        </span>
-        {patient.alias}
-      </.link>
-    </div>
-  <% end %>
-  <%!-- ── My week — the agenda, one column per day ── --%>
-  <div id="my-week-agenda" class="ptc-week">
-    <div
-      :for={day <- 1..7}
-      class={["ptc-day", day == @today_day_of_week && "ptc-day--today"]}
-    >
-      <div class="ptc-day__name">{day_name(day)}</div>
-
-      <%= for patient <- Map.get(@by_day, day, []) do %>
-        <.link
-          patch={~p"/dashboard/patients/#{patient.id}"}
-          class={[
-            "ptc-slot",
-            patient.urgent_intervention && "ptc-slot--risk",
-            @selected_patient && @selected_patient.id == patient.id && "ptc-slot--on"
-          ]}
-        >
-          {patient.alias} <small>{format_time(patient.session_time)}</small>
-        </.link>
-      <% end %>
-
-      <%= if Map.get(@by_day, day, []) == [] do %>
-        <div class="ptc-slot" style="opacity:.5; cursor:default;">—</div>
-      <% end %>
-    </div>
-  </div>
+<div class={["rs-page", @selected_patient && "rs-page--patient"]}>
   <%= if @selected_patient do %>
-    <%!-- ── Patient view — below the week, so switching is one click ── --%>
-    <div id="patient-view" class="pt-briefing ptp-view">
-      <header id="patient-header" class="ptp-head">
-        <div class="ptp-head__row">
-          <div class="ptp-head__title">
-            <h1 class="pt-h1">{@selected_patient.alias}</h1>
-            <span class={"pt-pill " <> mood_pill(@mood_signal)}>{@mood_signal.label}</span>
-            <span :if={@selected_patient.status == "archived"} class="pt-pill pt-pill--neutral">
-              Archivado
-            </span>
+    <%!-- ═══ Patient view ═══ --%>
+    <div id="patient-view" class="rs-patient">
+      <div id="page-head" class="rs-topline">
+        <.link id="patient-back" navigate={~p"/dashboard"} class="rs-back">← Mi semana</.link>
+        <.live_component
+          module={NotificationCenter}
+          id="notification-center"
+          professional_id={@current_professional.id}
+        />
+      </div>
+
+      <header id="patient-header" class="rs-phead">
+        <div class="rs-phead__who">
+          <span class="rs-avatar" aria-hidden="true">{initials(@selected_patient.alias)}</span>
+          <div class="rs-phead__text">
+            <div class="rs-phead__title">
+              <h1 class="rs-h1">{@selected_patient.alias}</h1>
+              <%= if new_patient?(@patient_stats) do %>
+                <span class="rs-pill rs-pill--neutral">Esperando primer mensaje</span>
+              <% else %>
+                <span class={"rs-pill rs-pill--#{mood_tone(@mood_signal)}"}>
+                  {@mood_signal.label}
+                </span>
+              <% end %>
+              <span :if={@selected_patient.status == "archived"} class="rs-pill rs-pill--neutral">
+                Archivado
+              </span>
+            </div>
+            <p id="patient-subtitle" class="rs-phead__sub">
+              {patient_subtitle(@selected_patient, @telegram_statuses, @patient_stats)}
+            </p>
           </div>
         </div>
 
-        <nav id="patient-tabs" class="ptp-tabs" aria-label="Secciones del paciente">
-          <.link
-            :for={{tab, label} <- patient_tabs()}
-            id={"patient-tab-#{tab}"}
-            patch={~p"/dashboard/patients/#{@selected_patient.id}/#{tab}"}
-            class={["ptp-tab", @tab == tab && "ptp-tab--on"]}
-            aria-current={@tab == tab && "page"}
-          >
-            {label}
-          </.link>
-        </nav>
-      </header>
-      <%!-- ── Resumen ── --%>
-      <div :if={@tab == "resumen"} id="tab-resumen" class="pt-briefing">
-        <%!-- Weekly pre-session report — the briefing's signature surface --%>
-        <article
-          id="weekly-pre-session-report"
-          data-status-tone={status_tone(@weekly_summary)}
-          class="pta-briefing"
+        <div
+          :if={
+            (@tab == "resumen" and not new_patient?(@patient_stats)) or @tab == "configuracion"
+          }
+          class="rs-phead__actions"
         >
-          <p
-            class="pt-eyebrow"
-            style="margin-bottom:10px; display:flex; align-items:center; justify-content:space-between; gap:8px; flex-wrap:wrap;"
+          <.link
+            id="patient-record-session"
+            patch={~p"/dashboard/patients/#{@selected_patient.id}/sesiones"}
+            class="rs-btn"
           >
-            <span>
-              Resumen semanal
-              <span :if={@weekly_summary}>
-                · {format_summary_date(@weekly_summary.period_end)}
+            Grabar sesión
+          </.link>
+          <.link
+            id="patient-new-note"
+            patch={~p"/dashboard/patients/#{@selected_patient.id}/notas"}
+            class="rs-btn rs-btn--ink"
+          >
+            Nueva nota clínica
+          </.link>
+          <.link
+            id="patient-settings-link"
+            patch={~p"/dashboard/patients/#{@selected_patient.id}/configuracion"}
+            class={["rs-btn rs-btn--icon", @tab == "configuracion" && "rs-btn--on"]}
+            aria-label="Configuración del paciente"
+            title="Configuración del paciente"
+          >
+            <%!-- The prototype's sliders glyph; the icon set has none. --%>
+            <svg
+              aria-hidden="true"
+              width="18"
+              height="18"
+              viewBox="0 0 24 24"
+              fill="none"
+              stroke="currentColor"
+              stroke-width="1.8"
+              stroke-linecap="round"
+            >
+              <path d="M4 7h10M18 7h2M4 17h4M12 17h8"></path>
+              <circle cx="16" cy="7" r="2"></circle>
+              <circle cx="10" cy="17" r="2"></circle>
+            </svg>
+          </.link>
+        </div>
+      </header>
+
+      <nav id="patient-tabs" class="rs-tabs" aria-label="Secciones del paciente">
+        <.link
+          :for={{tab, label} <- patient_tabs()}
+          id={"patient-tab-#{tab}"}
+          patch={~p"/dashboard/patients/#{@selected_patient.id}/#{tab}"}
+          class={["rs-tab", @tab == tab && "rs-tab--on"]}
+          aria-current={@tab == tab && "page"}
+        >
+          {label}
+        </.link>
+      </nav>
+
+      <%!-- ── Resumen — onboarding while the patient never wrote ── --%>
+      <div :if={@tab == "resumen" and new_patient?(@patient_stats)} class="rs-cols">
+        <section id="patient-onboarding" class="rs-onboard" aria-label="Puesta en marcha">
+          <div class="rs-onboard__intro">
+            <h2 class="rs-onboard__title">
+              El resumen de {@selected_patient.alias} aparece acá cuando escriba por primera vez.
+            </h2>
+            <p class="rs-onboard__text">
+              Mientras tanto no hay nada que revisar. Alethea te avisa apenas llegue el primer mensaje.
+            </p>
+          </div>
+
+          <ol class="rs-steps">
+            <li class="rs-step">
+              <span class="rs-step__mark rs-step__mark--done" aria-hidden="true">
+                <.icon name="hero-check" class="size-4" />
+              </span>
+              <div class="rs-step__body">
+                <span class="rs-step__title">Bóveda creada</span>
+                <span class="rs-step__text">
+                  {@selected_patient.alias} tiene su propia clave de cifrado.
+                </span>
+              </div>
+            </li>
+            <li class="rs-step">
+              <%= cond do %>
+                <% tg_status(@telegram_statuses, @selected_patient.id) == :connected -> %>
+                  <span class="rs-step__mark rs-step__mark--done" aria-hidden="true">
+                    <.icon name="hero-check" class="size-4" />
+                  </span>
+                  <div class="rs-step__body">
+                    <span class="rs-step__title">Invitación enviada por Telegram</span>
+                    <span class="rs-step__text">Telegram conectado.</span>
+                  </div>
+                <% @invite_sent_at -> %>
+                  <span class="rs-step__mark rs-step__mark--done" aria-hidden="true">
+                    <.icon name="hero-check" class="size-4" />
+                  </span>
+                  <div class="rs-step__body">
+                    <span class="rs-step__title">Invitación enviada por Telegram</span>
+                    <span id="invite-sent-at" class="rs-step__text">
+                      {String.capitalize(Format.weekday_day(@invite_sent_at))}, {Format.time(
+                        @invite_sent_at
+                      )}. Todavía no la abrió.
+                    </span>
+                  </div>
+                <% true -> %>
+                  <span class="rs-step__mark rs-step__mark--current" aria-hidden="true"></span>
+                  <div class="rs-step__body">
+                    <span class="rs-step__title">Invitación enviada por Telegram</span>
+                    <span class="rs-step__text">Todavía no enviaste la invitación.</span>
+                  </div>
+              <% end %>
+            </li>
+            <li class="rs-step">
+              <span class="rs-step__mark rs-step__mark--current" aria-hidden="true"></span>
+              <div class="rs-step__body">
+                <span class="rs-step__title rs-step__title--strong">
+                  Primer mensaje de {@selected_patient.alias}
+                </span>
+                <span class="rs-step__text">
+                  Es el paso que falta. Podés reenviarle el enlace.
+                </span>
+              </div>
+            </li>
+            <li class="rs-step">
+              <span class="rs-step__mark" aria-hidden="true"></span>
+              <div class="rs-step__body">
+                <span class="rs-step__title rs-step__title--muted">Primer resumen semanal</span>
+                <span class="rs-step__text">Se genera solo antes de la sesión.</span>
+              </div>
+            </li>
+          </ol>
+
+          <.invite_panel patient={@selected_patient} invite_panel={@invite_panel} />
+
+          <div class="rs-row">
+            <button
+              :if={tg_status(@telegram_statuses, @selected_patient.id) != :connected}
+              id="resend-invite"
+              type="button"
+              phx-click="invite_patient"
+              phx-value-id={@selected_patient.id}
+              class="rs-btn rs-btn--ink"
+            >
+              {if @invite_sent_at || MapSet.member?(@invited_ids, @selected_patient.id),
+                do: "Reenviar invitación",
+                else: "Enviar invitación"}
+            </button>
+            <.link
+              :if={is_nil(@selected_patient.session_day_of_week)}
+              id="schedule-first-session"
+              patch={~p"/dashboard/patients/#{@selected_patient.id}/configuracion"}
+              class="rs-btn"
+            >
+              Agendar primera sesión
+            </.link>
+          </div>
+        </section>
+
+        <aside
+          id="patient-onboarding-aside"
+          class="rs-cream rs-onboard-aside"
+          aria-label="Qué vas a ver"
+        >
+          <span class="rs-eyebrow rs-eyebrow--cream">Qué vas a ver acá</span>
+          <div class="rs-note">
+            <span class="rs-note__title">Resumen semanal</span>
+            <span class="rs-note__text">
+              Estado emocional, temas y evolución de la semana, a partir de lo que escribe.
+            </span>
+          </div>
+          <div class="rs-note">
+            <span class="rs-note__title">Evolución emocional</span>
+            <span class="rs-note__text">
+              Las emociones de cada día, a partir de lo que escribe.
+            </span>
+          </div>
+          <div class="rs-note">
+            <span class="rs-note__title">Alertas de riesgo</span>
+            <span class="rs-note__text">
+              Si aparece lenguaje de riesgo, respondés vos y te llega el aviso.
+            </span>
+          </div>
+        </aside>
+      </div>
+
+      <%!-- ── Resumen ── --%>
+      <div
+        :if={@tab == "resumen" and not new_patient?(@patient_stats)}
+        id="tab-resumen"
+        class="rs-cols"
+      >
+        <div class="rs-cols__main">
+          <%!-- Weekly summary — the cream signature block --%>
+          <section
+            id="weekly-pre-session-report"
+            data-status-tone={status_tone(@weekly_summary)}
+            class="rs-cream rs-weekly"
+            aria-label="Resumen semanal"
+          >
+            <div class="rs-split">
+              <span class="rs-eyebrow rs-eyebrow--cream">
+                Resumen semanal<span :if={
+                  @weekly_summary &&
+                    Format.period(@weekly_summary.period_start, @weekly_summary.period_end)
+                }> · {Format.period(@weekly_summary.period_start, @weekly_summary.period_end)}</span>
               </span>
               <span
-                :if={@weekly_summary}
+                :if={@weekly_summary && @weekly_summary.status_level}
                 id="weekly-status-badge"
-                class={"pt-pill " <> status_pill(@weekly_summary.status_level)}
+                class={"rs-pill rs-pill--on-cream rs-pill--#{level_tone(@weekly_summary.status_level)}"}
               >
                 {@weekly_summary.status_level}
               </span>
-            </span>
-            <button
-              id="generate-weekly-summary-button"
-              type="button"
-              phx-click="generate_weekly_summary"
-              disabled={@weekly_summary_status == :generating}
-              class="button-secondary button-secondary--sm"
-            >
-              <.icon
-                :if={@weekly_summary_status == :generating}
-                name="hero-arrow-path"
-                class="animate-spin"
-              />
-              {if @weekly_summary_status == :generating, do: "Generando…", else: "Generar ahora"}
-            </button>
-          </p>
-
-          <p :if={@weekly_summary} class="pta-briefing__text">{@weekly_summary.summary_text}</p>
-
-          <p :if={!@weekly_summary} class="pt-muted" style="font-style:italic;">
-            Sin resumen semanal generado todavía.
-          </p>
-          <%!-- Metric strip — only when the report filled at least one --%>
-          <div
-            :if={weekly_metrics?(@weekly_summary)}
-            id="weekly-metrics"
-            class="pta-metrics"
-          >
-            <.metric_tile
-              id="weekly-metric-anxiety"
-              label="Ansiedad"
-              value={format_score(@weekly_summary.anxiety_score)}
-            />
-            <.metric_tile
-              id="weekly-metric-social"
-              label="Social"
-              value={format_score(@weekly_summary.social_score)}
-            />
-            <.metric_tile
-              id="weekly-metric-crisis"
-              label="Crisis"
-              value={format_count(@weekly_summary.crisis_events)}
-            />
-            <.metric_tile
-              id="weekly-metric-sessions"
-              label="Sesiones"
-              value={format_count(@weekly_summary.session_count)}
-            />
-          </div>
-        </article>
-        <%!-- Emotion trends — one meter per emotion --%>
-        <div :if={@emotion_rows != []} id="emotion-trends" class="pt-card">
-          <div class="pt-card__head">
-            <span class="pt-h2">Tendencias Emocionales</span>
-            <span class="pt-eyebrow">Últimos 7 días</span>
-          </div>
-
-          <div class="pt-card__body">
-            <div style="display:flex; flex-direction:column; gap:12px;">
-              <div :for={emotion <- @emotion_rows} id={"emotion-row-#{emotion.key}"}>
-                <div style="display:flex; align-items:center; justify-content:space-between; margin-bottom:5px;">
-                  <span class="pta-emotion__label">{emotion.label}</span>
-                  <span class="pta-emotion__value">{emotion.percent_label}</span>
-                </div>
-
-                <div
-                  class="meter"
-                  role="img"
-                  aria-label={"#{emotion.label}: #{emotion.percent}%"}
-                >
-                  <div
-                    class={"meter__fill " <> emotion.meter_class}
-                    style={"width:#{emotion.percent}%;"}
-                  >
-                  </div>
-                </div>
-              </div>
             </div>
-          </div>
-        </div>
-        <%!-- Emotion chart — 7-day daily breakdown --%>
-        <div id="emotion-chart" class="pt-card">
-          <div class="pt-card__head">
-            <span class="pt-h2">Evolución Emocional</span>
-            <span class="pt-eyebrow">Últimos 7 días</span>
-          </div>
 
-          <div class="pt-card__body">
-            <EmotionChart.emotion_chart daily_data={@emotion_chart_data} />
-          </div>
-        </div>
-      </div>
-      <%!-- ── Journaling — the Telegram chat and its session summaries ── --%>
-      <section :if={@tab == "journaling"} id="tab-journaling" class="pt-card">
-        <div id="journaling-head" class="pt-card__head">
-          <div class="ptj-title">
-            <h2 class="pt-h2" style="margin:0;">Journaling</h2>
-            <.tg_status_pill patient={@selected_patient} telegram_statuses={@telegram_statuses} />
-          </div>
+            <p :if={@weekly_summary} class="rs-weekly__text">{@weekly_summary.summary_text}</p>
+            <p :if={!@weekly_summary} class="rs-weekly__empty">
+              Sin resumen semanal generado todavía.
+            </p>
 
-          <div id="journaling-head-actions" class="ptj-actions">
-            <span class="pt-eyebrow">Telegram</span>
-            <.tg_invite_button
-              :if={tg_status(@telegram_statuses, @selected_patient.id) != :connected}
-              patient={@selected_patient}
-              telegram_statuses={@telegram_statuses}
-              invited_ids={@invited_ids}
-              tooltip
-            />
-          </div>
-        </div>
+            <div :if={weekly_metrics?(@weekly_summary)} id="weekly-metrics" class="rs-metrics">
+              <.metric_tile
+                id="weekly-metric-anxiety"
+                label="Ansiedad"
+                value={format_score(@weekly_summary.anxiety_score)}
+              />
+              <.metric_tile
+                id="weekly-metric-social"
+                label="Social"
+                value={format_score(@weekly_summary.social_score)}
+              />
+              <.metric_tile
+                id="weekly-metric-crisis"
+                label="Crisis"
+                value={format_count(@weekly_summary.crisis_events)}
+              />
+              <.metric_tile
+                id="weekly-metric-sessions"
+                label="Sesiones"
+                value={format_count(@weekly_summary.session_count)}
+              />
+            </div>
 
-        <div class="pt-card__body">
-          <.invite_panel patient={@selected_patient} invite_panel={@invite_panel} />
-
-          <div class="ptj-columns">
-            <%!-- Left: the messages, each with its dominant emotion --%>
-            <div class="ptj-chat">
-              <div :if={!@chat_decrypted} id="conversation-locked" class="empty-state">
-                <.icon name="hero-lock-closed" class="empty-state__icon" />
-                <p class="empty-state__title">Conversación cifrada</p>
-
-                <p class="empty-state__text">
-                  Se descifra solo cuando la abrís, y cada apertura queda registrada.
-                </p>
-
-                <button
-                  id="decrypt-chat-button"
-                  type="button"
-                  phx-click="decrypt_chat"
-                  class="button-primary button-primary--sm"
-                >
-                  Descifrar conversación
-                </button>
-              </div>
-
-              <div
-                :if={@chat_decrypted && @chat_message_count == 0}
-                id="conversation-empty"
-                class="empty-state"
+            <div class="rs-split">
+              <span class="rs-weekly__meta">
+                <%= if @weekly_summary && @weekly_summary.inserted_at do %>
+                  Generado por IA el {Format.weekday_day(@weekly_summary.inserted_at)}
+                <% end %>
+              </span>
+              <button
+                id="generate-weekly-summary-button"
+                type="button"
+                phx-click="generate_weekly_summary"
+                disabled={@weekly_summary_status == :generating}
+                class="rs-btn rs-btn--cream"
               >
-                <p class="empty-state__text" style="margin-bottom:0;">
-                  Todavía no hay mensajes.
-                </p>
-              </div>
+                <.icon
+                  :if={@weekly_summary_status == :generating}
+                  name="hero-arrow-path"
+                  class="size-4 animate-spin"
+                />
+                {if @weekly_summary_status == :generating, do: "Generando…", else: "Generar ahora"}
+              </button>
+            </div>
+          </section>
 
-              <div
-                :if={@chat_decrypted && @chat_message_count > 0}
-                id="chat-history-panel"
-                phx-update="stream"
-                class="pta-chatlog pta-chatlog--full"
-              >
-                <div
-                  :for={{id, msg} <- @streams.decrypted_messages}
-                  id={id}
-                  data-session={msg.session_id}
-                  data-session-first={msg.session_first? && msg.session_id}
-                  class={["chat-line", msg.direction == "outbound" && "chat-line--out"]}
+          <%!-- Emotion evolution — one stacked bar per day --%>
+          <section
+            id="emotion-chart"
+            class="rs-card rs-card--roomy"
+            aria-label="Evolución emocional"
+          >
+            <div class="rs-split rs-split--baseline">
+              <h2 class="rs-h2">Evolución emocional</h2>
+              <span class="rs-muted">Últimos 7 días</span>
+            </div>
+            <EmotionChart.stacked_bars id="emotion-bars" daily_data={@emotion_chart_data} />
+            <EmotionChart.legend />
+          </section>
+        </div>
+
+        <aside class="rs-cols__side">
+          <%!-- Next session — the forest card --%>
+          <section id="next-session-card" class="rs-forest" aria-label="Próxima sesión">
+            <span class="rs-eyebrow rs-eyebrow--forest">Próxima sesión</span>
+            <%= case next_session_title(@selected_patient) do %>
+              <% nil -> %>
+                <span class="rs-forest__title">Sin agendar</span>
+                <.link
+                  patch={~p"/dashboard/patients/#{@selected_patient.id}/configuracion"}
+                  class="rs-forest__text rs-forest__link"
                 >
-                  <div class="pta-chatlog__time">
-                    {Calendar.strftime(msg.timestamp, "%d/%m %H:%M")}
-                    <span
-                      :if={msg.media_type == "voice"}
-                      id={"#{id}-voice"}
-                      class="pta-chatlog__media"
-                    >
-                      Nota de voz
-                    </span>
-                  </div>
+                  Agendar el horario de sesión
+                </.link>
+              <% next -> %>
+                <span class="rs-forest__title">{next.title}</span>
+                <p class="rs-forest__text">{next.date}</p>
+            <% end %>
+          </section>
 
-                  <div class="chat-bubble">{msg.encrypted_content}</div>
-                  <span :if={msg.emotion} class={"emotion-chip emotion-chip--#{msg.emotion}"}>
-                    {emotion_label(msg.emotion)}
+          <%!-- This week's trigger firings, in the landing style --%>
+          <section
+            id="week-triggers"
+            class="rs-card rs-card--lifted rs-firings"
+            aria-label="Triggers de la semana"
+          >
+            <span class="rs-eyebrow rs-firings__eyebrow">Triggers · esta semana</span>
+
+            <div id="week-firings" phx-update="stream">
+              <div :for={{dom_id, firing} <- @streams.week_firings} id={dom_id} class="rs-firing">
+                <div class="rs-firing__head">
+                  <span class={"rs-tag rs-tag--#{firing.kind}"}>
+                    {firing_kind_label(firing.kind)}
+                  </span>
+                  <span class="rs-firing__when">{firing_moment(firing.fired_at)}</span>
+                  <span class={"rs-firing__state rs-firing__state--#{firing.state}"}>
+                    {firing_state_label(firing.state)}
                   </span>
                 </div>
+                <p :if={firing.text} class="rs-firing__text">{firing.text}</p>
+                <span :if={firing.condition} class="rs-firing__note">
+                  Se disparó por: {firing.condition}
+                </span>
+                <span :if={firing.response} class="rs-firing__note">{firing.response}</span>
               </div>
             </div>
-            <%!-- Right: one summary per journaling session; a click
-                 highlights that session's messages on the left. --%>
-            <aside id="journaling-summaries" class="ptj-summaries">
-              <h3 class="pta-field-title">Resúmenes de sesiones</h3>
 
-              <p :if={@session_summaries_empty?} class="pta-hint" style="margin:0;">
-                Todavía no hay sesiones cerradas con resumen.
-              </p>
+            <p :if={@week_firings_count == 0} class="rs-firing__empty">
+              Ningún trigger se disparó en los últimos 7 días.
+            </p>
 
-              <div
-                :if={!@session_summaries_empty?}
-                id="session-summaries-panel"
-                class="scroll-panel"
-                phx-viewport-bottom={!@session_summaries_end? && "load_more_session_summaries"}
+            <div class="rs-firings__foot">
+              <span>
+                {Format.count(
+                  @week_firings_count,
+                  "disparo registrado esta semana",
+                  "disparos registrados esta semana"
+                )}
+              </span>
+              <.link
+                patch={~p"/dashboard/patients/#{@selected_patient.id}/journaling"}
+                class="rs-mono-link"
               >
-                <div id="session-summaries" phx-update="stream">
-                  <div :for={{dom_id, summary} <- @streams.session_summaries} id={dom_id}>
-                    <button
-                      id={"session-summary-#{summary.id}"}
-                      type="button"
-                      class="session-summary"
-                      phx-click={highlight_session(summary.id)}
-                    >
-                      <span style="display:flex; align-items:center; gap:8px; margin-bottom:4px;">
-                        <strong style="font-size:13px;">
-                          {format_summary_date(summary.period_end)}
-                        </strong>
-                        <span class={"pt-pill " <> status_pill(summary.status_level)}>
-                          {summary.status_level}
-                        </span>
-                      </span>
-                      <span class="pt-muted">{summary.summary_text}</span>
-                    </button>
-                  </div>
-                </div>
-
-                <div :if={!@session_summaries_end?} class="scroll-panel__more">
-                  <button
-                    id="load-more-session-summaries"
-                    type="button"
-                    class="button-secondary button-secondary--sm"
-                    phx-click="load_more_session_summaries"
-                  >
-                    Cargar más
-                  </button>
-                </div>
-              </div>
-            </aside>
-          </div>
-        </div>
-      </section>
-      <%!-- ── Embedded pages — their own LiveViews ── --%>
-      <div :if={@tab in ~w(chat-clinico notas sesiones triggers)} id={"tab-#{@tab}"}>
-        <%!-- Trigger overview, on top of the Triggers tab (Issue #442) --%>
-        <section :if={@tab == "triggers"} id="triggers-summary-card" class="ptx-panel">
-          <div class="ptx-panel__head">
-            <div>
-              <h2 class="ptx-title">Triggers</h2>
-              <p class="ptx-desc">
-                Mensajes que Alethea envía por vos: programados en un horario o
-                reactivos a lo que escribe tu paciente. Nada sale sin tu aprobación.
-              </p>
+                ver mensajes
+              </.link>
             </div>
-            <span :if={@trigger_summary} id="triggers-total-badge" class="pt-pill">
-              {@trigger_summary.total} en total
-            </span>
-          </div>
+          </section>
+        </aside>
+      </div>
 
-          <div id="triggers-status-metrics" class="ptx-stats">
-            <.metric_tile
-              id="trigger-metric-active"
-              label="Activos"
-              value={format_count(@trigger_summary && @trigger_summary.by_status.active)}
-            />
-            <.metric_tile
-              id="trigger-metric-inactive"
-              label="Inactivos"
-              value={format_count(@trigger_summary && @trigger_summary.by_status.inactive)}
-            />
-            <.metric_tile
-              id="trigger-metric-fired"
-              label="Finalizados"
-              value={format_count(@trigger_summary && @trigger_summary.by_status.fired)}
-            />
-            <div
-              :if={@trigger_summary && @trigger_summary.needs_approval > 0}
-              id="trigger-metric-needs-approval"
-              class="pta-metric pta-metric--warn"
+      <%!-- ── Journaling — the Telegram chat and its session summaries ── --%>
+      <div :if={@tab == "journaling"} id="tab-journaling" class="rs-cols">
+        <section id="conversation" class="rs-chat" aria-label="Conversación con el paciente">
+          <div id="conversation-head" class="rs-chat__head">
+            <div class="rs-chat__heading">
+              <h2 class="rs-chat__title">Conversación</h2>
+              <span class="rs-chat__sub">
+                <%= if @chat_decrypted do %>
+                  Descifrada · apertura registrada hoy {Format.time(@chat_decrypted_at)}
+                <% else %>
+                  Cifrada · cada apertura queda registrada
+                <% end %>
+              </span>
+            </div>
+            <button
+              :if={@chat_decrypted}
+              id="relock-chat-button"
+              type="button"
+              phx-click="relock_chat"
+              class="rs-btn rs-btn--sm"
             >
-              <div class="pta-metric__label">Por aprobar</div>
-              <div class="pta-metric__value">{@trigger_summary.needs_approval}</div>
-            </div>
+              Volver a cifrar
+            </button>
           </div>
 
-          <p
-            :if={is_nil(@trigger_summary) || @trigger_summary.total == 0}
-            id="triggers-summary-empty"
-            class="ptx-desc"
-          >
-            Todavía no hay triggers para este paciente. Creá el primero abajo.
-          </p>
-
-          <div
-            :if={@trigger_summary && @trigger_summary.total > 0}
-            id="triggers-kind-breakdown"
-            class="ptx-breakdown"
-          >
-            <div id="trigger-kind-active" class="ptx-breakdown__row">
-              <div class="ptx-breakdown__name">
-                <strong>Programados</strong>
-                <span>por horario</span>
+          <div class="rs-chat__body">
+            <%!-- No conversation can start before the patient connects to
+                 Telegram, so the invite sits here until then. --%>
+            <div
+              :if={tg_status(@telegram_statuses, @selected_patient.id) != :connected}
+              id="journaling-invite"
+              class="rs-chat__invite"
+            >
+              <div class="rs-split">
+                <span class="rs-chat__sub">
+                  {@selected_patient.alias} todavía no se conectó a Telegram.
+                </span>
+                <.tg_invite_button
+                  patient={@selected_patient}
+                  telegram_statuses={@telegram_statuses}
+                  invited_ids={@invited_ids}
+                />
               </div>
-              <div class="ptx-breakdown__counts">
-                <span id="trigger-kind-active-total" class="pt-pill pt-pill--active">
-                  {@trigger_summary.active_kind.total}
-                </span>
-                <span id="trigger-kind-active-status-active">
-                  <strong>{@trigger_summary.active_kind.active}</strong> activos
-                </span>
-                <span id="trigger-kind-active-status-inactive">
-                  <strong>{@trigger_summary.active_kind.inactive}</strong> inactivos
-                </span>
-                <span id="trigger-kind-active-status-fired">
-                  <strong>{@trigger_summary.active_kind.fired}</strong> finalizados
-                </span>
-                <span
-                  :if={@trigger_summary.active_kind.needs_approval > 0}
-                  id="trigger-kind-active-needs-approval"
-                  class="pt-pill pt-pill--warning"
-                >
-                  {@trigger_summary.active_kind.needs_approval} por aprobar
-                </span>
-              </div>
+              <.invite_panel patient={@selected_patient} invite_panel={@invite_panel} />
             </div>
 
-            <div id="trigger-kind-reactive" class="ptx-breakdown__row">
-              <div class="ptx-breakdown__name">
-                <strong>Reactivos</strong>
-                <span>por lo que escribe</span>
-              </div>
-              <div class="ptx-breakdown__counts">
-                <span id="trigger-kind-reactive-total" class="pt-pill">
-                  {@trigger_summary.reactive_kind.total}
-                </span>
-                <span id="trigger-kind-reactive-status-active">
-                  <strong>{@trigger_summary.reactive_kind.active}</strong> activos
-                </span>
-                <span id="trigger-kind-reactive-status-inactive">
-                  <strong>{@trigger_summary.reactive_kind.inactive}</strong> inactivos
-                </span>
-                <span id="trigger-kind-reactive-status-fired">
-                  <strong>{@trigger_summary.reactive_kind.fired}</strong> finalizados
+            <div :if={!@chat_decrypted} id="conversation-locked" class="rs-chat__locked">
+              <.icon name="hero-lock-closed" class="size-5" />
+              <p class="rs-chat__locked-text">
+                Se descifra solo cuando la abrís, y cada apertura queda registrada.
+              </p>
+              <button
+                id="decrypt-chat-button"
+                type="button"
+                phx-click="decrypt_chat"
+                class="rs-btn rs-btn--ink"
+              >
+                Descifrar conversación
+              </button>
+            </div>
+
+            <div
+              :if={@chat_decrypted && @chat_message_count == 0}
+              id="conversation-empty"
+              class="rs-chat__locked"
+            >
+              <p class="rs-chat__locked-text">Todavía no hay mensajes.</p>
+            </div>
+
+            <div
+              :if={@chat_decrypted && @chat_message_count > 0}
+              id="chat-history-panel"
+              phx-update="stream"
+              phx-hook="ChatPinnedToBottom"
+              class="rs-chat__log"
+            >
+              <div
+                :for={{id, msg} <- @streams.decrypted_messages}
+                id={id}
+                data-session={msg.session_id}
+                data-session-first={msg.session_first? && msg.session_id}
+                class={[
+                  "chat-line rs-msg",
+                  if(msg.direction == "inbound", do: "rs-msg--in", else: "rs-msg--out")
+                ]}
+              >
+                <span :if={msg.day_label} class="rs-msg__day">{msg.day_label}</span>
+                <p class="rs-msg__bubble">{msg.encrypted_content}</p>
+                <span class="rs-msg__meta">
+                  {Format.time(msg.timestamp)}
+                  <span
+                    :if={msg.media_type == "voice"}
+                    id={"#{id}-voice"}
+                    class="rs-msg__voice"
+                  >
+                    Nota de voz
+                  </span>
+                  <span
+                    :if={msg.emotion && emotion_label(msg.emotion)}
+                    class={"emotion-chip emotion-chip--#{msg.emotion} rs-emotion"}
+                  >
+                    <span class={"rs-dot rs-bars__seg--#{msg.emotion}"} aria-hidden="true"></span>{emotion_label(
+                      msg.emotion
+                    )}
+                  </span>
+                  <span
+                    :if={trigger_tag(msg.trigger_kind)}
+                    class={"rs-tag rs-tag--sm rs-tag--#{msg.trigger_kind}"}
+                  >
+                    {trigger_tag(msg.trigger_kind)}
+                  </span>
                 </span>
               </div>
             </div>
           </div>
         </section>
+
+        <%!-- One summary per journaling conversation; "Ver en el chat"
+             highlights that stretch of the chat on the left. --%>
+        <aside
+          id="journaling-summaries"
+          class="rs-cols__side rs-sums"
+          aria-label="Resúmenes de sesiones"
+        >
+          <h2 class="rs-chat__title">Resúmenes de sesiones</h2>
+          <p class="rs-sums__intro">
+            Uno por cada conversación de journaling. Al tocarlo se resalta ese tramo del chat.
+          </p>
+
+          <p :if={@session_summaries_empty?} class="rs-sums__intro">
+            Todavía no hay sesiones cerradas con resumen.
+          </p>
+
+          <div
+            :if={!@session_summaries_empty?}
+            id="session-summaries-panel"
+            class="scroll-panel rs-sums__panel"
+            phx-viewport-bottom={!@session_summaries_end? && "load_more_session_summaries"}
+          >
+            <div id="session-summaries" phx-update="stream" class="rs-sums__list">
+              <article
+                :for={{dom_id, summary} <- @streams.session_summaries}
+                id={dom_id}
+                class="rs-sum-wrap"
+              >
+                <div id={"session-summary-#{summary.id}"} class="session-summary rs-sum">
+                  <div class="rs-split">
+                    <span class="rs-sum__date">{Format.long_date(summary.period_end)}</span>
+                    <span
+                      :if={summary.status_level}
+                      class={"rs-pill rs-pill--on-cream rs-pill--#{level_tone(summary.status_level)}"}
+                    >
+                      {summary.status_level}
+                    </span>
+                  </div>
+                  <%= case SessionSummaryText.parse(summary.summary_text) do %>
+                    <% {:ok, blocks} -> %>
+                      <div class="rs-sum__block">
+                        <span class="rs-sum__label">Estado emocional</span>
+                        <p class="rs-sum__text">{blocks.emotional_state}</p>
+                      </div>
+                      <div class="rs-sum__block">
+                        <span class="rs-sum__label">Temas tratados</span>
+                        <p class="rs-sum__text">{blocks.topics}</p>
+                      </div>
+                      <div class="rs-sum__block">
+                        <span class="rs-sum__label">Evolución</span>
+                        <p class="rs-sum__text">{blocks.evolution}</p>
+                      </div>
+                    <% :error -> %>
+                      <p class="rs-sum__text">{summary.summary_text}</p>
+                  <% end %>
+                  <button
+                    type="button"
+                    class="rs-sum__show"
+                    phx-click={highlight_session(summary.id)}
+                  >
+                    Ver en el chat
+                  </button>
+                  <button
+                    type="button"
+                    id={"clear-highlight-#{summary.id}"}
+                    class="rs-sum__on"
+                    phx-click={clear_session_highlight()}
+                  >
+                    Quitar resaltado
+                  </button>
+                </div>
+              </article>
+            </div>
+
+            <div :if={!@session_summaries_end?} class="scroll-panel__more">
+              <button
+                id="load-more-session-summaries"
+                type="button"
+                class="rs-btn rs-btn--sm"
+                phx-click="load_more_session_summaries"
+              >
+                Ver sesiones anteriores
+              </button>
+            </div>
+          </div>
+        </aside>
+      </div>
+
+      <%!-- ── Embedded pages — their own LiveViews ── --%>
+      <div
+        :if={@tab in ~w(chat-clinico notas sesiones triggers)}
+        id={"tab-#{@tab}"}
+        class="rs-embedded"
+      >
         {live_render(@socket, embedded_view(@tab),
           id: "embedded-#{@tab}-#{@selected_patient.id}",
           session: %{
@@ -463,60 +620,62 @@
           }
         )}
       </div>
-      <%!-- Target behaviors — patient-scoped entry points to functional analysis. --%>
-      <section :if={@tab == "conductas"} id="target-behaviors-section" class="pt-card">
-        <div class="pt-card__head">
-          <div>
-            <span class="pt-h2">Conductas objetivo</span>
-            <span class="pt-eyebrow">Análisis funcional</span>
+
+      <%!-- ── Conductas objetivo — each card is the link to its analysis ── --%>
+      <section :if={@tab == "conductas"} id="target-behaviors-section" class="rs-conducts">
+        <div class="rs-conducts__head">
+          <div class="rs-conducts__intro">
+            <h2 class="rs-h2 rs-h2--lg">Conductas objetivo</h2>
+            <p class="rs-conducts__text">
+              Cada conducta observable tiene su análisis funcional E-O-R-C, fundamentado en la evidencia que cites.
+            </p>
           </div>
           <.link
             id="new-target-behavior-link"
             navigate={~p"/patients/#{@selected_patient.id}/target_behaviors/new"}
-            class="button-primary button-primary--sm"
+            class="rs-btn rs-btn--ink"
           >
             Nueva conducta objetivo
           </.link>
         </div>
 
-        <div id="target-behaviors" phx-update="stream" class="pt-card__body">
-          <div :if={@target_behaviors_empty?} id="target-behaviors-empty" class="empty-state">
-            <p class="empty-state__text" style="margin-bottom:0;">
-              Las conductas objetivo aparecen cuando se crean desde el registro clínico del paciente.
-            </p>
+        <div id="target-behaviors" phx-update="stream" class="rs-conducts__list">
+          <div :if={@target_behaviors_empty?} id="target-behaviors-empty" class="rs-empty">
+            Las conductas objetivo aparecen cuando se crean desde el registro clínico del paciente.
           </div>
 
-          <article
-            :for={{id, behavior} <- @streams.target_behaviors}
-            id={id}
-            class="pta-timeline__item"
-          >
-            <p id={"target-behavior-description-#{behavior.id}"} class="pt-muted">
-              {behavior.description}
-            </p>
-
-            <div style="display:flex; align-items:center; justify-content:space-between; gap:12px; flex-wrap:wrap; margin-top:8px;">
-              <span
-                id={"target-behavior-status-#{behavior.id}"}
-                class="pt-pill pt-pill--neutral"
-              >
-                {functional_analysis_status_label(behavior.functional_analysis_status)}
+          <div :for={{id, behavior} <- @streams.target_behaviors} id={id}>
+            <.link
+              id={"target-behavior-review-link-#{behavior.id}"}
+              navigate={
+                ~p"/patients/#{@selected_patient.id}/target_behaviors/#{behavior.id}/review"
+              }
+              class={[
+                "rs-conduct",
+                behavior.functional_analysis_status == :saved && "rs-conduct--lifted"
+              ]}
+            >
+              <span class="rs-conduct__body">
+                <span
+                  id={"target-behavior-status-#{behavior.id}"}
+                  class={"rs-pill rs-pill--#{functional_analysis_tone(behavior.functional_analysis_status)}"}
+                >
+                  {functional_analysis_status_label(behavior.functional_analysis_status)}
+                </span>
+                <span id={"target-behavior-description-#{behavior.id}"} class="rs-conduct__desc">
+                  {behavior.description}
+                </span>
+                <span class="rs-conduct__line">
+                  {functional_analysis_line(behavior.functional_analysis_status)}
+                </span>
               </span>
-              <.link
-                id={"target-behavior-review-link-#{behavior.id}"}
-                navigate={
-                  ~p"/patients/#{@selected_patient.id}/target_behaviors/#{behavior.id}/review"
-                }
-                class="button-secondary button-secondary--sm"
-              >
-                Revisar análisis funcional
-              </.link>
-            </div>
-          </article>
+              <.icon name="hero-chevron-right" class="size-5 rs-conduct__chevron" />
+            </.link>
+          </div>
         </div>
       </section>
-      <%!-- ── Configuración — one card, one row per setting: what it is on
-           the left, its controls on the right. ── --%>
+
+      <%!-- ── Configuración — one card, one row per setting ── --%>
       <section :if={@tab == "configuracion"} id="tab-configuracion" class="ptx-panel">
         <div class="ptx-panel__head">
           <div>
@@ -640,6 +799,7 @@
                   patient={@selected_patient}
                   telegram_statuses={@telegram_statuses}
                   invited_ids={@invited_ids}
+                  tooltip
                 />
               </div>
               <.invite_panel patient={@selected_patient} invite_panel={@invite_panel} />
@@ -742,6 +902,159 @@
           </button>
         </div>
       </dialog>
+    </div>
+  <% else %>
+    <%!-- ═══ Mi semana ═══ --%>
+    <header id="page-head" class="rs-week-head">
+      <div class="rs-week-head__text">
+        <p class="rs-date">{Format.long_date(Date.utc_today())}</p>
+        <h1 class="rs-display">Tu semana</h1>
+      </div>
+      <div class="rs-row">
+        <.live_component
+          module={NotificationCenter}
+          id="notification-center"
+          professional_id={@current_professional.id}
+        />
+        <.link id="register-patient" navigate={~p"/patients/new"} class="rs-btn">
+          Registrar paciente
+        </.link>
+      </div>
+    </header>
+
+    <%!-- The week at a glance: one column per day, today highlighted --%>
+    <section id="week-agenda" class="rs-agenda" aria-label="Agenda de la semana">
+      <div
+        :for={day <- @week_days}
+        class={["rs-agenda__day", day.today? && "rs-agenda__day--today"]}
+      >
+        <span class="rs-agenda__label">
+          {if day.today?, do: "Hoy · #{day.label}", else: day.label}
+        </span>
+        <.link
+          :for={patient <- day.sessions}
+          patch={~p"/dashboard/patients/#{patient.id}"}
+          class="rs-agenda__slot"
+        >
+          {Format.time(patient.session_time)} {patient.alias}
+        </.link>
+      </div>
+    </section>
+
+    <%!-- One coral card per patient flagged for urgent intervention --%>
+    <section
+      :for={patient <- @critical_patients}
+      id={"urgent-#{patient.id}"}
+      class="rs-urgent"
+      aria-label="Intervención urgente"
+    >
+      <div class="rs-urgent__body">
+        <span class="rs-eyebrow rs-eyebrow--coral">Intervención urgente</span>
+        <span class="rs-urgent__name">{patient.alias}</span>
+        <p class="rs-urgent__text">
+          Tiene una señal de riesgo activa. Revisá su conversación y la historia clínica.
+        </p>
+      </div>
+      <.link patch={~p"/dashboard/patients/#{patient.id}"} class="rs-btn rs-btn--ink">
+        Abrir paciente
+      </.link>
+    </section>
+
+    <div class="rs-split rs-split--baseline rs-section-head">
+      <h2 class="rs-h2 rs-h2--lg">Próximas sesiones</h2>
+      <span :if={@with_news_count > 0} class="rs-muted">
+        {Format.count(@with_news_count, "paciente con novedades", "pacientes con novedades")}
+      </span>
+    </div>
+
+    <p :if={is_nil(@next_session)} id="upcoming-empty" class="rs-empty">
+      Todavía no hay sesiones agendadas. El horario se define en la configuración de cada paciente.
+    </p>
+
+    <div :if={@next_session} class="rs-upcoming">
+      <%!-- The next session — the large card --%>
+      <article id={"next-session-#{@next_session.id}"} class="rs-next">
+        <div class="rs-split">
+          <span class="rs-eyebrow rs-eyebrow--coral">{@next_session.label}</span>
+          <span
+            :if={@next_session.status}
+            class={"rs-pill rs-pill--#{level_tone(@next_session.status)}"}
+          >
+            {@next_session.status}
+          </span>
+        </div>
+        <h3 class="rs-next__name">{@next_session.patient.alias}</h3>
+
+        <div :if={@next_session.summary} class="rs-cream rs-next__cream">
+          <span class="rs-eyebrow rs-eyebrow--cream">Resumen listo para la sesión</span>
+          <p class="rs-next__summary">{@next_session.summary}</p>
+        </div>
+
+        <div :if={@next_session.daily != []} class="rs-next__emotions">
+          <div class="rs-chips">
+            <span :for={{key, label} <- @next_session.emotions} class="rs-chip">
+              <span class={"rs-dot rs-bars__seg--#{key}"} aria-hidden="true"></span>{label}
+            </span>
+          </div>
+          <EmotionChart.stacked_bars
+            id={"next-session-bars-#{@next_session.id}"}
+            daily_data={@next_session.daily}
+            compact
+          />
+        </div>
+
+        <div class="rs-next__foot">
+          <span class="rs-next__count">
+            {messages_line(@next_session.new_count, @next_session.voice_count)}
+          </span>
+          <.link patch={~p"/dashboard/patients/#{@next_session.id}"} class="rs-btn rs-btn--ink">
+            Abrir briefing
+          </.link>
+        </div>
+      </article>
+
+      <%!-- The following sessions — small cards --%>
+      <div
+        :if={!@upcoming_empty?}
+        id="upcoming-sessions"
+        phx-update="stream"
+        class="rs-upcoming__side"
+      >
+        <article :for={{dom_id, card} <- @streams.upcoming_sessions} id={dom_id} class="rs-small">
+          <div class="rs-split">
+            <span class="rs-eyebrow">{card.label}</span>
+            <span :if={card.status} class={"rs-pill rs-pill--#{level_tone(card.status)}"}>
+              {card.status}
+            </span>
+          </div>
+          <h3 class="rs-small__name">{card.patient.alias}</h3>
+          <p :if={card.summary} class="rs-small__text">{card.summary}</p>
+          <div class="rs-small__foot">
+            <span class="rs-small__count">{messages_line(card.new_count, card.voice_count)}</span>
+            <.link patch={~p"/dashboard/patients/#{card.id}"} class="rs-text-link">
+              Abrir briefing
+            </.link>
+          </div>
+        </article>
+      </div>
+    </div>
+
+    <%!-- Patients who never wrote — one dashed row each --%>
+    <div :if={!@silent_empty?} id="silent-patients" phx-update="stream" class="rs-silent-list">
+      <.link
+        :for={{dom_id, row} <- @streams.silent_patients}
+        id={dom_id}
+        patch={~p"/dashboard/patients/#{row.id}"}
+        class="rs-silent"
+      >
+        <span class="rs-silent__text">
+          <span class="rs-silent__title">{row.patient.alias} todavía no escribió</span>
+          <span :if={row.invited_at} class="rs-silent__sub">
+            Invitación enviada por Telegram el {Format.weekday_day(row.invited_at)}.
+          </span>
+        </span>
+        <span class="rs-silent__action">Ver estado</span>
+      </.link>
     </div>
   <% end %>
 </div>

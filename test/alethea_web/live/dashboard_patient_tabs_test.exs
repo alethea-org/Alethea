@@ -19,15 +19,16 @@ defmodule AletheaWeb.DashboardPatientTabsTest do
     %{patient: create_patient!(professional)}
   end
 
+  # app-redesign S4: Historia clínica and Sesiones grabadas are separate
+  # tabs; Configuración leaves the bar for the header's gear button.
   @tabs [
     {"resumen", "Resumen"},
     {"journaling", "Journaling"},
-    {"chat-clinico", "Chat clínico"},
-    {"notas", "Notas clínicas"},
+    {"notas", "Historia clínica"},
     {"sesiones", "Sesiones grabadas"},
     {"triggers", "Triggers"},
     {"conductas", "Conductas objetivo"},
-    {"configuracion", "Configuración"}
+    {"chat-clinico", "Chat clínico"}
   ]
 
   describe "tab bar (S1, S2)" do
@@ -67,6 +68,7 @@ defmodule AletheaWeb.DashboardPatientTabsTest do
     end
 
     test "Resumen is the default tab and the active one", %{conn: conn, patient: patient} do
+      seed_inbound!(patient)
       {:ok, view, _html} = live(conn, ~p"/dashboard/patients/#{patient.id}")
 
       assert has_element?(view, "#tab-resumen #weekly-pre-session-report")
@@ -77,13 +79,24 @@ defmodule AletheaWeb.DashboardPatientTabsTest do
       conn: conn,
       patient: patient
     } do
+      seed_inbound!(patient)
       {:ok, view, _html} = live(conn, ~p"/dashboard/patients/#{patient.id}")
 
-      view |> element("#patient-tab-configuracion") |> render_click()
+      view |> element("#patient-tab-conductas") |> render_click()
+
+      assert_patch(view, ~p"/dashboard/patients/#{patient.id}/conductas")
+      assert has_element?(view, "#target-behaviors-section")
+      refute has_element?(view, "#tab-resumen")
+    end
+
+    test "the header's gear button opens Configuración", %{conn: conn, patient: patient} do
+      seed_inbound!(patient)
+      {:ok, view, _html} = live(conn, ~p"/dashboard/patients/#{patient.id}")
+
+      view |> element("#patient-settings-link") |> render_click()
 
       assert_patch(view, ~p"/dashboard/patients/#{patient.id}/configuracion")
       assert has_element?(view, "#tab-configuracion")
-      refute has_element?(view, "#tab-resumen")
     end
 
     test "an unknown tab falls back to Resumen", %{conn: conn, patient: patient} do
@@ -125,22 +138,24 @@ defmodule AletheaWeb.DashboardPatientTabsTest do
   end
 
   describe "Journaling (S4, S5)" do
-    test "the header shows the Telegram status by the title and Invitar in the corner", %{
+    test "the conversation starts locked; the Telegram status lives in the header", %{
       conn: conn,
       patient: patient
     } do
       {:ok, view, _html} = live(conn, ~p"/dashboard/patients/#{patient.id}/journaling")
 
-      assert has_element?(view, "#journaling-head h2", "Journaling")
-      assert has_element?(view, "#journaling-head #tg-status-#{patient.id}", "Sin conectar")
-      assert has_element?(view, "#journaling-head-actions #tg-btn-#{patient.id}", "Invitar")
+      assert has_element?(view, "#conversation-head h2", "Conversación")
+      assert has_element?(view, "#patient-subtitle", "Telegram no conectado")
+      assert has_element?(view, "#conversation-locked #decrypt-chat-button")
+
+      # The invite (with its hover explanation) moved to Configuración.
+      {:ok, view, _html} = live(conn, ~p"/dashboard/patients/#{patient.id}/configuracion")
+      assert has_element?(view, "#tab-configuracion #tg-btn-#{patient.id}", "Invitar")
 
       assert has_element?(
                view,
-               ~s(#journaling-head-actions [data-tooltip*="El código de 6 dígitos vence a los 10 minutos"])
+               ~s(#tab-configuracion [data-tooltip*="El código de 6 dígitos vence a los 10 minutos"])
              )
-
-      assert has_element?(view, "#conversation-locked #decrypt-chat-button")
     end
 
     test "decrypting with no messages says so and is audited", %{
@@ -367,21 +382,21 @@ defmodule AletheaWeb.DashboardPatientTabsTest do
     } do
       {:ok, view, _html} = live(conn, ~p"/dashboard")
 
-      refute has_element?(view, ".ptd-head h1")
-      refute has_element?(view, ".ptd-head", professional.full_name)
-      assert has_element?(view, ".ptd-head .notif .notif__bell")
+      refute has_element?(view, "#page-head", professional.full_name)
+      assert has_element?(view, "#page-head h1", "Tu semana")
+      assert has_element?(view, "#page-head .notif .notif__bell")
     end
 
     test "the dashboard shows the week, not a patient grid", %{conn: conn, patient: patient} do
       {:ok, view, _html} = live(conn, ~p"/dashboard")
 
-      assert has_element?(view, "#my-week-agenda")
+      assert has_element?(view, "#week-agenda")
       refute has_element?(view, "#patient-search")
       refute has_element?(view, "#patient-view")
       _ = patient
     end
 
-    test "the week stays on top of the patient view, with the patient highlighted", %{
+    test "the patient view has no week strip above it (app-redesign S4)", %{
       conn: conn,
       patient: patient
     } do
@@ -390,33 +405,26 @@ defmodule AletheaWeb.DashboardPatientTabsTest do
 
       {:ok, view, _html} = live(conn, ~p"/dashboard/patients/#{patient.id}")
 
-      assert has_element?(view, "#my-week-agenda")
+      refute has_element?(view, "#week-agenda")
       assert has_element?(view, "#patient-view")
-
-      assert has_element?(
-               view,
-               ~s(#my-week-agenda a.ptc-slot--on[href="/dashboard/patients/#{patient.id}"])
-             )
-
+      assert has_element?(view, ~s(#patient-back[href="/dashboard"]))
       refute has_element?(view, "#bot-settings")
     end
 
-    test "a slot in the week opens that patient below it", %{
+    test "a slot in the week opens that patient", %{
       conn: conn,
-      professional: professional,
-      patient: patient
+      professional: professional
     } do
       other = create_patient!(professional)
       {:ok, _} = Alethea.Accounts.update_patient_session_schedule(other, 3, ~T[15:00:00])
-      {:ok, view, _html} = live(conn, ~p"/dashboard/patients/#{patient.id}")
+      {:ok, view, _html} = live(conn, ~p"/dashboard")
 
       view
-      |> element(~s(#my-week-agenda a[href="/dashboard/patients/#{other.id}"]))
+      |> element(~s(#week-agenda a[href="/dashboard/patients/#{other.id}"]))
       |> render_click()
 
       assert_patch(view, ~p"/dashboard/patients/#{other.id}")
       assert view |> element("#patient-header h1") |> render() =~ other.alias
-      assert has_element?(view, "#my-week-agenda")
     end
 
     test "there is no patient switcher in the patient header", %{conn: conn, patient: patient} do
@@ -516,6 +524,17 @@ defmodule AletheaWeb.DashboardPatientTabsTest do
 
       assert Process.alive?(view.pid)
     end
+  end
+
+  # A patient message, so the Resumen shows its content instead of the
+  # new-patient onboarding (app-redesign S6). Metadata only.
+  defp seed_inbound!(patient) do
+    Repo.insert!(%Alethea.Clinical.Message{
+      patient_id: patient.id,
+      direction: "inbound",
+      encrypted_content: "ciphertext",
+      timestamp: DateTime.utc_now() |> DateTime.truncate(:second)
+    })
   end
 
   defp register_and_log_in_professional(%{conn: conn}) do

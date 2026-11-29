@@ -1,18 +1,21 @@
 defmodule AletheaWeb.TriggersLive.Index do
   @moduledoc """
-  Patient-scoped triggers management page (Issue #440, #442).
-  Allows the owning professional to view active/inactive/fired triggers, generate clinically
-  neutral previews, approve/schedule triggers, edit instructions with server-owned reapproval,
-  activate/deactivate triggers, and inspect firing history.
+  Patient-scoped Triggers tab (Issue #440, #442, #448; redesign S10, S11).
 
-  The "Reactivos" tab (#448) creates reactive triggers: a condition plus an
-  instruction whose drafted preview, once approved, is woven into the
-  journaling reply when a patient burst matches the condition.
+  Shows the trigger counters, two columns (scheduled "Triggers activos" and
+  "Triggers reactivos") and the firing history. "Nuevo trigger" and "Editar"
+  open one two-step modal: the fields first, then the exact message the
+  patient will receive. Creating or saving persists the instruction together
+  with that message, so there is no approval state.
   """
   use AletheaWeb, :live_view
 
   alias Alethea.Accounts
   alias Alethea.Triggers
+  alias Alethea.Triggers.Schedule
+
+  @tz_database Tz.TimeZoneDatabase
+  @default_timezone "America/Santiago"
 
   @impl true
   # Rendered inside a tab of the patient view (`AletheaWeb.DashboardLive`).
@@ -39,41 +42,13 @@ defmodule AletheaWeb.TriggersLive.Index do
           socket
           |> assign(:page_title, "Triggers · #{patient.alias}")
           |> assign(:patient, patient)
-          |> assign(:active_tab, "active")
-          |> assign(:show_active_form, false)
-          |> assign(:show_reactive_form, false)
-          |> assign(:preview_draft, nil)
-          |> assign(:preview_instruction, nil)
+          |> assign(:modal, nil)
           |> assign(:approving, false)
-          |> assign(:editing_trigger_id, nil)
-          |> assign(:edit_form, nil)
-          |> assign(:edit_preview_draft, nil)
-          |> assign(:edit_preview_revision, nil)
-          |> assign(:edit_preview_instruction, nil)
-          |> assign(:edit_preview_trigger_id, nil)
-          |> assign(:edit_approving, false)
-          |> assign(
-            :form,
-            to_form(
-              %{
-                "instruction" => "",
-                "schedule_type" => "once",
-                "date" => "",
-                "time" => "",
-                "weekdays" => [],
-                "end_date" => ""
-              },
-              as: "trigger"
-            )
-          )
-          |> assign_reactive_form(default_reactive_params())
-          |> assign(:editing_reactive_id, nil)
-          |> assign(:reactive_edit_form, nil)
-          |> clear_reactive_preview()
           |> assign(:reactive_approving, false)
-          |> assign(:active_triggers_empty?, active_page.entries == [])
-          |> assign(:reactive_triggers_empty?, reactive_page.entries == [])
+          |> assign(:saving, false)
+          |> reset_forms()
           |> assign(:firings_empty?, firings_page.entries == [])
+          |> refresh_summary()
           |> put_page(:active_triggers, active_page)
           |> put_page(:reactive_triggers, reactive_page)
           |> put_page(:firings, firings_page)
@@ -146,32 +121,49 @@ defmodule AletheaWeb.TriggersLive.Index do
     load_more(socket, :firings, &Triggers.list_firings_page/3)
   end
 
-  def handle_event("switch_tab", %{"tab" => tab}, socket)
-      when tab in ["active", "reactive", "history"] do
-    {:noreply, assign(socket, :active_tab, tab)}
-  end
+  # --- Modal (S11) ---
 
-  def handle_event("show_new_trigger_form", %{"kind" => "active"}, socket) do
-    {:noreply, assign(socket, :show_active_form, true)}
-  end
-
-  def handle_event("show_new_trigger_form", %{"kind" => "reactive"}, socket) do
-    {:noreply, assign(socket, :show_reactive_form, true)}
-  end
-
-  def handle_event("hide_new_trigger_form", %{"kind" => "active"}, socket) do
+  def handle_event("open_trigger_modal", _params, socket) do
     {:noreply,
      socket
-     |> assign(:show_active_form, false)
-     |> assign(:preview_draft, nil)
-     |> assign(:preview_instruction, nil)}
+     |> reset_forms()
+     |> assign(:modal, %{
+       mode: :new,
+       kind: "active",
+       step: :form,
+       trigger_id: nil,
+       expected_revision: nil,
+       when_label: nil
+     })}
   end
 
-  def handle_event("hide_new_trigger_form", %{"kind" => "reactive"}, socket) do
-    {:noreply,
-     socket
-     |> assign(:show_reactive_form, false)
-     |> clear_reactive_preview()}
+  def handle_event(
+        "switch_trigger_kind",
+        %{"kind" => kind},
+        %{assigns: %{modal: %{mode: :new, step: :form} = modal}} = socket
+      )
+      when kind in ["active", "reactive"] do
+    {:noreply, assign(socket, :modal, %{modal | kind: kind})}
+  end
+
+  def handle_event("switch_trigger_kind", _params, socket), do: {:noreply, socket}
+
+  def handle_event("close_trigger_modal", _params, socket) do
+    {:noreply, socket |> assign(:modal, nil) |> reset_forms()}
+  end
+
+  def handle_event("back_to_trigger_form", _params, %{assigns: %{modal: %{} = modal}} = socket) do
+    {:noreply, assign(socket, :modal, %{modal | step: :form})}
+  end
+
+  def handle_event("back_to_trigger_form", _params, socket), do: {:noreply, socket}
+
+  def handle_event("edit_trigger", %{"id" => trigger_id}, socket) do
+    open_edit(socket, trigger_id)
+  end
+
+  def handle_event("edit_reactive_trigger", %{"id" => trigger_id}, socket) do
+    open_edit(socket, trigger_id)
   end
 
   # --- Reactive triggers (#448) ---
@@ -219,7 +211,7 @@ defmodule AletheaWeb.TriggersLive.Index do
              |> assign(:reactive_preview_draft, draft)
              |> assign(:reactive_preview_condition, condition)
              |> assign(:reactive_preview_instruction, instruction)
-             |> put_flash(:info, "Vista previa generada.")}
+             |> show_preview_step()}
 
           {:error, :unauthorized} ->
             {:noreply,
@@ -235,6 +227,9 @@ defmodule AletheaWeb.TriggersLive.Index do
         end
     end
   end
+
+  def handle_event("approve_reactive_trigger", _params, %{assigns: %{modal: %{mode: :edit}}} = s),
+    do: {:noreply, s}
 
   def handle_event("approve_reactive_trigger", _params, socket) do
     draft = socket.assigns.reactive_preview_draft
@@ -267,12 +262,11 @@ defmodule AletheaWeb.TriggersLive.Index do
             {:noreply,
              socket
              |> assign(:reactive_approving, false)
-             |> assign(:show_reactive_form, false)
-             |> clear_reactive_preview()
-             |> assign_reactive_form(default_reactive_params())
+             |> assign(:modal, nil)
+             |> reset_forms()
              |> stream_insert(:reactive_triggers, trigger, at: 0)
-             |> assign(:reactive_triggers_empty?, false)
-             |> put_flash(:info, "Trigger reactivo aprobado exitosamente.")}
+             |> refresh_summary()
+             |> put_flash(:info, "Trigger reactivo creado exitosamente.")}
 
           {:error, :unauthorized} ->
             {:noreply,
@@ -292,116 +286,13 @@ defmodule AletheaWeb.TriggersLive.Index do
              |> assign(:reactive_approving, false)
              |> put_flash(
                :error,
-               "No se pudo aprobar el trigger reactivo. Revisa los datos e inténtalo nuevamente."
+               "No se pudo crear el trigger reactivo. Revisa los datos e inténtalo nuevamente."
              )}
         end
     end
   end
 
-  def handle_event("edit_reactive_trigger", %{"id" => trigger_id}, socket) do
-    professional = socket.assigns.current_professional
-    patient = socket.assigns.patient
-    previous_id = socket.assigns.editing_reactive_id
-
-    case Triggers.get_trigger(professional, patient.id, trigger_id) do
-      {:ok, %{kind: "reactive"} = trigger} ->
-        socket =
-          with true <- previous_id != nil and previous_id != trigger.id,
-               {:ok, previous} <- Triggers.get_trigger(professional, patient.id, previous_id) do
-            stream_insert(socket, :reactive_triggers, previous)
-          else
-            _ -> socket
-          end
-
-        form =
-          to_form(
-            %{
-              "condition" => trigger.decrypted_condition || "",
-              "cooldown_hours" => to_string(trigger.cooldown_hours),
-              "fire_once" => to_string(trigger.fire_once)
-            },
-            as: "edit_reactive"
-          )
-
-        {:noreply,
-         socket
-         |> assign(:editing_reactive_id, trigger.id)
-         |> assign(:reactive_edit_form, form)
-         |> stream_insert(:reactive_triggers, trigger)}
-
-      {:error, :unauthorized} ->
-        {:noreply, put_flash(socket, :error, "No estás autorizado para modificar este trigger.")}
-
-      _ ->
-        {:noreply, put_flash(socket, :error, "Trigger no encontrado.")}
-    end
-  end
-
-  def handle_event("cancel_edit_reactive", %{"id" => trigger_id}, socket) do
-    socket =
-      socket
-      |> assign(:editing_reactive_id, nil)
-      |> assign(:reactive_edit_form, nil)
-
-    case Triggers.get_trigger(
-           socket.assigns.current_professional,
-           socket.assigns.patient.id,
-           trigger_id
-         ) do
-      {:ok, trigger} -> {:noreply, stream_insert(socket, :reactive_triggers, trigger)}
-      _ -> {:noreply, socket}
-    end
-  end
-
-  def handle_event("validate_reactive_edit", %{"edit_reactive" => params}, socket) do
-    {:noreply, assign(socket, :reactive_edit_form, to_form(params, as: "edit_reactive"))}
-  end
-
-  # A save with no open edit form (only reachable by a crafted event) is ignored.
-  def handle_event(
-        "save_reactive_edit",
-        _params,
-        %{assigns: %{editing_reactive_id: nil}} = socket
-      ),
-      do: {:noreply, socket}
-
-  def handle_event("save_reactive_edit", %{"edit_reactive" => params}, socket) do
-    trigger_id = socket.assigns.editing_reactive_id
-    professional = socket.assigns.current_professional
-    patient = socket.assigns.patient
-    socket = assign(socket, :reactive_edit_form, to_form(params, as: "edit_reactive"))
-
-    attrs =
-      Map.merge(
-        %{"condition" => Map.get(params, "condition", "")},
-        reactive_options(params)
-      )
-
-    case Triggers.update_reactive_trigger(professional, patient.id, trigger_id, attrs) do
-      {:ok, trigger} ->
-        {:noreply,
-         socket
-         |> assign(:editing_reactive_id, nil)
-         |> assign(:reactive_edit_form, nil)
-         |> stream_insert(:reactive_triggers, trigger)
-         |> put_flash(:info, "Trigger reactivo actualizado.")}
-
-      {:error, :empty_condition} ->
-        {:noreply, put_flash(socket, :error, "La condición no puede estar vacía.")}
-
-      {:error, %Ecto.Changeset{}} ->
-        {:noreply, put_flash(socket, :error, "El enfriamiento debe ser de al menos 1 hora.")}
-
-      {:error, :unauthorized} ->
-        {:noreply, put_flash(socket, :error, "No estás autorizado para modificar este trigger.")}
-
-      {:error, :not_found} ->
-        {:noreply, put_flash(socket, :error, "Trigger no encontrado.")}
-
-      {:error, _reason} ->
-        {:noreply, put_flash(socket, :error, "No se pudo actualizar el trigger reactivo.")}
-    end
-  end
+  # --- Scheduled (active) triggers ---
 
   def handle_event("validate", %{"trigger" => params}, socket) do
     new_instruction = Map.get(params, "instruction", "") |> String.trim()
@@ -410,9 +301,7 @@ defmodule AletheaWeb.TriggersLive.Index do
     # B2: Invalidate displayed/server-owned preview if instruction has changed
     socket =
       if preview_instruction != nil and preview_instruction != new_instruction do
-        socket
-        |> assign(:preview_draft, nil)
-        |> assign(:preview_instruction, nil)
+        clear_active_preview(socket)
       else
         socket
       end
@@ -422,14 +311,13 @@ defmodule AletheaWeb.TriggersLive.Index do
 
   def handle_event("generate_preview", %{"trigger" => params}, socket) do
     instruction = Map.get(params, "instruction", "") |> String.trim()
+    socket = assign(socket, :form, to_form(params, as: "trigger"))
 
     if instruction == "" do
       {:noreply,
        socket
-       |> assign(:preview_draft, nil)
-       |> assign(:preview_instruction, nil)
-       |> put_flash(:error, "La instrucción no puede estar vacía.")
-       |> assign(:form, to_form(params, as: "trigger"))}
+       |> clear_active_preview()
+       |> put_flash(:error, "La instrucción no puede estar vacía.")}
     else
       professional = socket.assigns.current_professional
       patient = socket.assigns.patient
@@ -440,21 +328,18 @@ defmodule AletheaWeb.TriggersLive.Index do
            socket
            |> assign(:preview_draft, draft)
            |> assign(:preview_instruction, instruction)
-           |> assign(:form, to_form(params, as: "trigger"))
-           |> put_flash(:info, "Vista previa generada.")}
+           |> show_preview_step()}
 
         {:error, :unauthorized} ->
           {:noreply,
            socket
-           |> assign(:preview_draft, nil)
-           |> assign(:preview_instruction, nil)
+           |> clear_active_preview()
            |> put_flash(:error, "No estás autorizado para generar vistas previas.")}
 
         {:error, _reason} ->
           {:noreply,
            socket
-           |> assign(:preview_draft, nil)
-           |> assign(:preview_instruction, nil)
+           |> clear_active_preview()
            |> put_flash(:error, "No se pudo generar la vista previa. Inténtalo nuevamente.")}
       end
     end
@@ -464,6 +349,9 @@ defmodule AletheaWeb.TriggersLive.Index do
     params = socket.assigns.form.params || %{}
     handle_event("generate_preview", %{"trigger" => params}, socket)
   end
+
+  def handle_event("approve_trigger", _params, %{assigns: %{modal: %{mode: :edit}}} = socket),
+    do: {:noreply, socket}
 
   def handle_event("approve_trigger", _params, socket) do
     if socket.assigns[:approving] do
@@ -487,8 +375,7 @@ defmodule AletheaWeb.TriggersLive.Index do
         is_nil(preview_instruction) or preview_instruction != instruction ->
           {:noreply,
            socket
-           |> assign(:preview_draft, nil)
-           |> assign(:preview_instruction, nil)
+           |> clear_active_preview()
            |> put_flash(
              :error,
              "La instrucción cambió. Debes generar una nueva vista previa antes de aprobar."
@@ -507,9 +394,6 @@ defmodule AletheaWeb.TriggersLive.Index do
           {:noreply, put_flash(socket, :error, "Debes seleccionar al menos un día de la semana.")}
 
         true ->
-          professional = socket.assigns.current_professional
-          patient = socket.assigns.patient
-
           attrs = %{
             "instruction" => instruction,
             "draft_message" => preview_draft,
@@ -521,91 +405,45 @@ defmodule AletheaWeb.TriggersLive.Index do
             "end_date" => end_date
           }
 
-          socket = assign(socket, :approving, true)
-
-          case Triggers.create_and_approve_trigger(professional, patient.id, attrs) do
-            {:ok, trigger} ->
-              {:noreply,
-               socket
-               |> assign(:approving, false)
-               |> assign(:show_active_form, false)
-               |> stream_insert(:active_triggers, trigger, at: 0)
-               |> assign(:active_triggers_empty?, false)
-               |> assign(:preview_draft, nil)
-               |> assign(:preview_instruction, nil)
-               |> assign(
-                 :form,
-                 to_form(
-                   %{
-                     "instruction" => "",
-                     "schedule_type" => "once",
-                     "date" => "",
-                     "time" => "",
-                     "weekdays" => [],
-                     "end_date" => ""
-                   },
-                   as: "trigger"
-                 )
-               )
-               |> put_flash(:info, "Trigger programado exitosamente.")}
-
-            {:error, {:gap, msg}} ->
-              {:noreply, socket |> assign(:approving, false) |> put_flash(:error, msg)}
-
-            {:error, {:ambiguous, msg}} ->
-              {:noreply, socket |> assign(:approving, false) |> put_flash(:error, msg)}
-
-            {:error, {:invalid_end_date, msg}} ->
-              {:noreply, socket |> assign(:approving, false) |> put_flash(:error, msg)}
-
-            {:error, :invalid_end_date} ->
-              {:noreply,
-               socket
-               |> assign(:approving, false)
-               |> put_flash(
-                 :error,
-                 "La fecha de fin no puede ser anterior al primer envío."
-               )}
-
-            {:error, {:empty_weekdays, msg}} ->
-              {:noreply, socket |> assign(:approving, false) |> put_flash(:error, msg)}
-
-            {:error, :empty_weekdays} ->
-              {:noreply,
-               socket
-               |> assign(:approving, false)
-               |> put_flash(:error, "Debes seleccionar al menos un día de la semana.")}
-
-            {:error, :past_schedule} ->
-              {:noreply,
-               socket
-               |> assign(:approving, false)
-               |> put_flash(:error, "La fecha y hora programada debe ser en el futuro.")}
-
-            {:error, :empty_instruction} ->
-              {:noreply,
-               socket
-               |> assign(:approving, false)
-               |> put_flash(:error, "La instrucción no puede estar vacía.")}
-
-            {:error, :empty_approved_text} ->
-              {:noreply,
-               socket
-               |> assign(:approving, false)
-               |> put_flash(:error, "El texto aprobado no puede estar vacío.")}
-
-            {:error, _reason} ->
-              {:noreply,
-               socket
-               |> assign(:approving, false)
-               |> put_flash(
-                 :error,
-                 "No se pudo programar el trigger. Revisa los datos e inténtalo nuevamente."
-               )}
-          end
+          create_active_trigger(assign(socket, :approving, true), attrs)
       end
     end
   end
+
+  # --- Edit (S11): instruction and the shown message are saved together ---
+
+  def handle_event("save_trigger_edit", _params, %{assigns: %{modal: %{mode: :edit}}} = socket) do
+    modal = socket.assigns.modal
+    {draft, attrs} = edit_snapshot(socket, modal.kind)
+
+    cond do
+      socket.assigns.saving ->
+        {:noreply, socket}
+
+      is_nil(draft) or String.trim(draft) == "" ->
+        {:noreply, put_flash(socket, :error, "Debes generar una vista previa antes de aprobar.")}
+
+      true ->
+        attrs =
+          Map.merge(attrs, %{
+            "expected_revision" => modal.expected_revision,
+            "approved_text" => draft,
+            "draft_message" => draft
+          })
+
+        socket = assign(socket, :saving, true)
+
+        socket.assigns.current_professional
+        |> Triggers.revise_trigger(socket.assigns.patient.id, modal.trigger_id, attrs)
+        |> handle_revise_result(assign(socket, :saving, false))
+    end
+  end
+
+  def handle_event("save_trigger_edit", _params, socket) do
+    {:noreply, put_flash(socket, :error, "Debes generar una vista previa antes de aprobar.")}
+  end
+
+  # --- Status actions ---
 
   def handle_event("deactivate_trigger", %{"id" => trigger_id}, socket) do
     professional = socket.assigns.current_professional
@@ -616,6 +454,7 @@ defmodule AletheaWeb.TriggersLive.Index do
         {:noreply,
          socket
          |> put_trigger(updated_trigger)
+         |> refresh_summary()
          |> put_flash(:info, "Trigger desactivado.")}
 
       {:error, :already_fired} ->
@@ -644,6 +483,7 @@ defmodule AletheaWeb.TriggersLive.Index do
         {:noreply,
          socket
          |> stream_delete(stream, archived)
+         |> refresh_summary()
          |> put_flash(:info, "Trigger eliminado.")}
 
       {:error, :unauthorized} ->
@@ -666,6 +506,7 @@ defmodule AletheaWeb.TriggersLive.Index do
         {:noreply,
          socket
          |> put_trigger(updated_trigger)
+         |> refresh_summary()
          |> put_flash(:info, "Trigger activado exitosamente.")}
 
       {:error, :unapproved} ->
@@ -673,7 +514,7 @@ defmodule AletheaWeb.TriggersLive.Index do
          put_flash(
            socket,
            :error,
-           "No se puede activar un trigger sin mensaje aprobado. Genera y aprueba una vista previa primero."
+           "No se puede activar un trigger sin mensaje aprobado. Editalo para ver y guardar su mensaje."
          )}
 
       {:error, {:expired_schedule, msg}} ->
@@ -709,6 +550,7 @@ defmodule AletheaWeb.TriggersLive.Index do
         {:noreply,
          socket
          |> put_trigger(updated_trigger)
+         |> refresh_summary()
          |> put_flash(:info, "Trigger reanudado exitosamente.")}
 
       {:error, :unapproved} ->
@@ -716,7 +558,7 @@ defmodule AletheaWeb.TriggersLive.Index do
          put_flash(
            socket,
            :error,
-           "No se puede reanudar un trigger sin mensaje aprobado. Genera y aprueba una vista previa primero."
+           "No se puede reanudar un trigger sin mensaje aprobado. Editalo para ver y guardar su mensaje."
          )}
 
       {:error, {:expired_schedule, msg}} ->
@@ -743,343 +585,244 @@ defmodule AletheaWeb.TriggersLive.Index do
     end
   end
 
-  def handle_event("edit_trigger", %{"id" => trigger_id}, socket) do
+  # --- Helpers ---
+
+  defp create_active_trigger(socket, attrs) do
     professional = socket.assigns.current_professional
     patient = socket.assigns.patient
-    previous_id = socket.assigns[:editing_trigger_id]
 
-    case Triggers.get_trigger(professional, patient.id, trigger_id) do
+    case Triggers.create_and_approve_trigger(professional, patient.id, attrs) do
       {:ok, trigger} ->
-        socket =
-          if previous_id != nil and previous_id != trigger_id do
-            case Triggers.get_trigger(professional, patient.id, previous_id) do
-              {:ok, prev_trigger} -> stream_insert(socket, :active_triggers, prev_trigger)
-              _ -> socket
-            end
-          else
-            socket
-          end
-
-        form =
-          to_form(
-            %{"instruction" => trigger.decrypted_instruction || ""},
-            as: "edit_trigger"
-          )
-
         {:noreply,
          socket
-         |> assign(:editing_trigger_id, trigger.id)
-         |> assign(:edit_form, form)
-         |> assign(:edit_preview_draft, nil)
-         |> assign(:edit_preview_revision, nil)
-         |> assign(:edit_preview_instruction, nil)
-         |> assign(:edit_preview_trigger_id, nil)
-         |> assign(:edit_approving, false)
-         |> stream_insert(:active_triggers, trigger)}
+         |> assign(:approving, false)
+         |> assign(:modal, nil)
+         |> reset_forms()
+         |> stream_insert(:active_triggers, trigger, at: 0)
+         |> refresh_summary()
+         |> put_flash(:info, "Trigger programado exitosamente.")}
+
+      {:error, reason} ->
+        {:noreply,
+         socket
+         |> assign(:approving, false)
+         |> put_flash(:error, create_error_message(reason))}
+    end
+  end
+
+  defp create_error_message({tag, msg})
+       when tag in [:gap, :ambiguous, :invalid_end_date, :empty_weekdays] and is_binary(msg),
+       do: msg
+
+  defp create_error_message(:invalid_end_date),
+    do: "La fecha de fin no puede ser anterior al primer envío."
+
+  defp create_error_message(:empty_weekdays),
+    do: "Debes seleccionar al menos un día de la semana."
+
+  defp create_error_message(:past_schedule),
+    do: "La fecha y hora programada debe ser en el futuro."
+
+  defp create_error_message(:empty_instruction), do: "La instrucción no puede estar vacía."
+  defp create_error_message(:empty_approved_text), do: "El texto aprobado no puede estar vacío."
+
+  defp create_error_message(_reason),
+    do: "No se pudo programar el trigger. Revisa los datos e inténtalo nuevamente."
+
+  defp open_edit(socket, trigger_id) do
+    professional = socket.assigns.current_professional
+    patient = socket.assigns.patient
+
+    case Triggers.get_trigger(professional, patient.id, trigger_id) do
+      {:ok, %{status: "fired"}} ->
+        {:noreply,
+         put_flash(socket, :error, "El trigger ya fue ejecutado y no puede ser modificado.")}
+
+      {:ok, trigger} ->
+        kind = if reactive?(trigger), do: "reactive", else: "active"
+
+        socket =
+          socket
+          |> reset_forms()
+          |> assign(:modal, %{
+            mode: :edit,
+            kind: kind,
+            step: :form,
+            trigger_id: trigger.id,
+            expected_revision: trigger.approval_revision,
+            when_label: when_label(trigger)
+          })
+
+        socket =
+          if kind == "reactive" do
+            assign_reactive_form(socket, %{
+              "condition" => trigger.decrypted_condition || "",
+              "instruction" => trigger.decrypted_instruction || "",
+              "cooldown_hours" => to_string(trigger.cooldown_hours),
+              "fire_once" => to_string(trigger.fire_once)
+            })
+          else
+            assign(
+              socket,
+              :form,
+              to_form(
+                Map.put(
+                  default_active_params(),
+                  "instruction",
+                  trigger.decrypted_instruction || ""
+                ),
+                as: "trigger"
+              )
+            )
+          end
+
+        {:noreply, socket}
 
       {:error, :unauthorized} ->
         {:noreply, put_flash(socket, :error, "No estás autorizado para modificar este trigger.")}
 
-      {:error, _} ->
+      _ ->
         {:noreply, put_flash(socket, :error, "Trigger no encontrado.")}
     end
   end
 
-  def handle_event("cancel_edit", %{"id" => trigger_id}, socket) do
-    professional = socket.assigns.current_professional
-    patient = socket.assigns.patient
-
-    socket =
-      socket
-      |> assign(:editing_trigger_id, nil)
-      |> assign(:edit_form, nil)
-      |> assign(:edit_preview_draft, nil)
-      |> assign(:edit_preview_revision, nil)
-      |> assign(:edit_preview_instruction, nil)
-      |> assign(:edit_preview_trigger_id, nil)
-      |> assign(:edit_approving, false)
-
-    case Triggers.get_trigger(professional, patient.id, trigger_id) do
-      {:ok, trigger} ->
-        {:noreply, stream_insert(socket, :active_triggers, trigger)}
-
-      _ ->
-        {:noreply, socket}
-    end
+  # The server-owned preview and the fields it was drafted for.
+  defp edit_snapshot(socket, "active") do
+    {socket.assigns.preview_draft, %{"instruction" => socket.assigns.preview_instruction}}
   end
 
-  def handle_event("validate_edit", %{"edit_trigger" => params}, socket) do
-    new_instruction = Map.get(params, "instruction", "") |> String.trim()
-    preview_instruction = socket.assigns[:edit_preview_instruction]
-    trigger_id = socket.assigns[:editing_trigger_id]
-    professional = socket.assigns.current_professional
-    patient = socket.assigns.patient
+  defp edit_snapshot(socket, "reactive") do
+    attrs =
+      Map.merge(
+        %{
+          "instruction" => socket.assigns.reactive_preview_instruction,
+          "condition" => socket.assigns.reactive_preview_condition
+        },
+        reactive_options(socket.assigns.reactive_form.params)
+      )
 
-    # Invalidate displayed preview if instruction differs from preview snapshot
+    {socket.assigns.reactive_preview_draft, attrs}
+  end
+
+  defp handle_revise_result({:ok, trigger}, socket) do
+    {:noreply,
+     socket
+     |> assign(:modal, nil)
+     |> reset_forms()
+     |> put_trigger(trigger)
+     |> refresh_summary()
+     |> put_flash(:info, "Trigger actualizado exitosamente.")}
+  end
+
+  defp handle_revise_result({:error, :stale_revision}, socket) do
+    %{modal: modal, current_professional: professional, patient: patient} = socket.assigns
+
     socket =
-      if preview_instruction != nil and preview_instruction != new_instruction do
-        s =
+      case Triggers.get_trigger(professional, patient.id, modal.trigger_id) do
+        {:ok, trigger} ->
           socket
-          |> assign(:edit_preview_draft, nil)
-          |> assign(:edit_preview_revision, nil)
-          |> assign(:edit_preview_instruction, nil)
-          |> assign(:edit_preview_trigger_id, nil)
+          |> put_trigger(trigger)
+          |> assign(:modal, %{modal | expected_revision: trigger.approval_revision, step: :form})
 
-        case Triggers.get_trigger(professional, patient.id, trigger_id) do
-          {:ok, trigger} -> stream_insert(s, :active_triggers, trigger)
-          _ -> s
-        end
-      else
-        socket
+        _ ->
+          assign(socket, :modal, %{modal | step: :form})
       end
 
-    {:noreply, assign(socket, :edit_form, to_form(params, as: "edit_trigger"))}
+    {:noreply,
+     socket
+     |> clear_active_preview()
+     |> clear_reactive_preview()
+     |> put_flash(
+       :error,
+       "El trigger fue modificado concurrentemente. Debes generar una nueva vista previa antes de aprobar."
+     )}
   end
 
-  def handle_event("save_and_preview_edit", params, socket) do
-    trigger_id =
-      Map.get(params, "trigger_id") ||
-        Map.get(params, "id") ||
-        socket.assigns[:editing_trigger_id]
-
-    edit_params = Map.get(params, "edit_trigger") || %{}
-    new_instruction = Map.get(edit_params, "instruction", "") |> String.trim()
-
-    cond do
-      is_nil(trigger_id) ->
-        {:noreply, socket}
-
-      new_instruction == "" ->
-        {:noreply,
-         socket
-         |> put_flash(:error, "La instrucción no puede estar vacía.")
-         |> assign(:edit_form, to_form(edit_params, as: "edit_trigger"))}
-
-      true ->
-        professional = socket.assigns.current_professional
-        patient = socket.assigns.patient
-
-        # Security guarantee: Persist instruction edit FIRST in DB
-        # Clears old approval, increments approval_revision, deletes pending scheduled jobs
-        case Triggers.update_trigger_instruction(
-               professional,
-               patient.id,
-               trigger_id,
-               new_instruction
-             ) do
-          {:ok, updated_trigger} ->
-            socket =
-              socket
-              |> put_trigger(updated_trigger)
-              |> assign(:edit_form, to_form(edit_params, as: "edit_trigger"))
-
-            # Step 2: Preview generation uses current server-fetched instruction and its positive approval_revision snapshot
-            case Triggers.generate_preview(
-                   professional,
-                   patient.id,
-                   updated_trigger.decrypted_instruction
-                 ) do
-              {:ok, %{draft: draft}} ->
-                {:noreply,
-                 socket
-                 |> assign(:edit_preview_draft, draft)
-                 |> assign(:edit_preview_revision, updated_trigger.approval_revision)
-                 |> assign(:edit_preview_instruction, updated_trigger.decrypted_instruction)
-                 |> assign(:edit_preview_trigger_id, updated_trigger.id)
-                 |> put_flash(:info, "Vista previa generada.")}
-
-              {:error, :unauthorized} ->
-                {:noreply,
-                 socket
-                 |> assign(:edit_preview_draft, nil)
-                 |> assign(:edit_preview_revision, nil)
-                 |> assign(:edit_preview_instruction, nil)
-                 |> assign(:edit_preview_trigger_id, nil)
-                 |> put_flash(:error, "No estás autorizado para generar vistas previas.")}
-
-              {:error, _reason} ->
-                {:noreply,
-                 socket
-                 |> assign(:edit_preview_draft, nil)
-                 |> assign(:edit_preview_revision, nil)
-                 |> assign(:edit_preview_instruction, nil)
-                 |> assign(:edit_preview_trigger_id, nil)
-                 |> put_flash(
-                   :error,
-                   "No se pudo generar la vista previa. La instrucción fue guardada, pero requiere aprobación antes de enviar."
-                 )}
-            end
-
-          {:error, :empty_instruction} ->
-            {:noreply, put_flash(socket, :error, "La instrucción no puede estar vacía.")}
-
-          {:error, :already_fired} ->
-            {:noreply,
-             put_flash(socket, :error, "El trigger ya fue ejecutado y no puede ser modificado.")}
-
-          {:error, :unauthorized} ->
-            {:noreply,
-             put_flash(socket, :error, "No estás autorizado para modificar este trigger.")}
-
-          {:error, :not_found} ->
-            {:noreply, put_flash(socket, :error, "Trigger no encontrado.")}
-
-          {:error, _reason} ->
-            {:noreply, put_flash(socket, :error, "No se pudo actualizar la instrucción.")}
-        end
-    end
+  defp handle_revise_result({:error, reason}, socket) do
+    {:noreply, put_flash(socket, :error, revise_error_message(reason, socket.assigns.modal))}
   end
 
-  def handle_event("approve_edit", params, socket) do
-    trigger_id =
-      Map.get(params, "id") ||
-        Map.get(params, "trigger_id") ||
-        socket.assigns[:editing_trigger_id]
+  defp revise_error_message({tag, msg}, _modal)
+       when tag in [:expired_schedule, :end_date_passed] and is_binary(msg),
+       do: msg
 
-    if socket.assigns[:edit_approving] do
-      {:noreply, socket}
-    else
-      preview_draft = socket.assigns[:edit_preview_draft]
-      preview_revision = socket.assigns[:edit_preview_revision]
-      preview_instruction = socket.assigns[:edit_preview_instruction]
-      preview_trigger_id = socket.assigns[:edit_preview_trigger_id]
+  defp revise_error_message(:empty_instruction, _), do: "La instrucción no puede estar vacía."
+  defp revise_error_message(:empty_condition, _), do: "La condición no puede estar vacía."
 
-      cond do
-        is_nil(trigger_id) ->
-          {:noreply, socket}
+  defp revise_error_message(:empty_approved_text, _),
+    do: "El texto aprobado no puede estar vacío."
 
-        is_nil(preview_draft) or String.trim(preview_draft) == "" or
-          is_nil(preview_revision) or preview_trigger_id != trigger_id ->
-          {:noreply,
-           put_flash(socket, :error, "Debes generar una vista previa antes de aprobar.")}
+  defp revise_error_message(:already_fired, _),
+    do: "El trigger ya fue ejecutado y no puede ser modificado."
 
-        true ->
-          professional = socket.assigns.current_professional
-          patient = socket.assigns.patient
+  defp revise_error_message(:unauthorized, _),
+    do: "No estás autorizado para modificar este trigger."
 
-          # Bind expected_revision and expected_instruction strictly from server-owned state
-          # Never trust client approved_text/expected_revision params
-          attrs = %{
-            "expected_revision" => preview_revision,
-            "expected_instruction" => preview_instruction,
-            "approved_text" => preview_draft,
-            "draft_message" => preview_draft
-          }
+  defp revise_error_message(:not_found, _), do: "Trigger no encontrado."
 
-          socket = assign(socket, :edit_approving, true)
+  defp revise_error_message(%Ecto.Changeset{}, %{kind: "reactive"}),
+    do: "El enfriamiento debe ser de al menos 1 hora."
 
-          case Triggers.reapprove_trigger(professional, patient.id, trigger_id, attrs) do
-            {:ok, reapproved_trigger} ->
-              {:noreply,
-               socket
-               |> assign(:edit_approving, false)
-               |> assign(:editing_trigger_id, nil)
-               |> assign(:edit_form, nil)
-               |> assign(:edit_preview_draft, nil)
-               |> assign(:edit_preview_revision, nil)
-               |> assign(:edit_preview_instruction, nil)
-               |> assign(:edit_preview_trigger_id, nil)
-               |> stream_insert(:active_triggers, reapproved_trigger)
-               |> put_flash(:info, "Trigger actualizado y aprobado exitosamente.")}
+  defp revise_error_message(_reason, _modal),
+    do: "No se pudo guardar el trigger. Inténtalo nuevamente."
 
-            {:error, :stale_revision} ->
-              socket =
-                socket
-                |> assign(:edit_approving, false)
-                |> assign(:edit_preview_draft, nil)
-                |> assign(:edit_preview_revision, nil)
-                |> assign(:edit_preview_instruction, nil)
-                |> assign(:edit_preview_trigger_id, nil)
-                |> put_flash(
-                  :error,
-                  "El trigger fue modificado concurrentemente. Debes generar una nueva vista previa antes de aprobar."
-                )
+  defp show_preview_step(%{assigns: %{modal: %{} = modal}} = socket),
+    do: assign(socket, :modal, %{modal | step: :preview})
 
-              case Triggers.get_trigger(professional, patient.id, trigger_id) do
-                {:ok, trigger} -> {:noreply, stream_insert(socket, :active_triggers, trigger)}
-                _ -> {:noreply, socket}
-              end
+  defp show_preview_step(socket), do: socket
 
-            {:error, :stale_instruction} ->
-              socket =
-                socket
-                |> assign(:edit_approving, false)
-                |> assign(:edit_preview_draft, nil)
-                |> assign(:edit_preview_revision, nil)
-                |> assign(:edit_preview_instruction, nil)
-                |> assign(:edit_preview_trigger_id, nil)
-                |> put_flash(
-                  :error,
-                  "La instrucción del trigger cambió. Debes generar una nueva vista previa antes de aprobar."
-                )
-
-              case Triggers.get_trigger(professional, patient.id, trigger_id) do
-                {:ok, trigger} -> {:noreply, stream_insert(socket, :active_triggers, trigger)}
-                _ -> {:noreply, socket}
-              end
-
-            {:error, {:expired_schedule, msg}} ->
-              {:noreply, socket |> assign(:edit_approving, false) |> put_flash(:error, msg)}
-
-            {:error, {:end_date_passed, msg}} ->
-              {:noreply, socket |> assign(:edit_approving, false) |> put_flash(:error, msg)}
-
-            {:error, :missing_expected_revision} ->
-              {:noreply,
-               socket
-               |> assign(:edit_approving, false)
-               |> put_flash(
-                 :error,
-                 "Falta la revisión de vista previa. Genera una nueva vista previa antes de aprobar."
-               )}
-
-            {:error, :empty_approved_text} ->
-              {:noreply,
-               socket
-               |> assign(:edit_approving, false)
-               |> put_flash(:error, "El texto aprobado no puede estar vacío.")}
-
-            {:error, :already_fired} ->
-              {:noreply,
-               socket
-               |> assign(:edit_approving, false)
-               |> put_flash(
-                 :error,
-                 "El trigger ya fue ejecutado y no puede ser modificado."
-               )}
-
-            {:error, :unauthorized} ->
-              {:noreply,
-               socket
-               |> assign(:edit_approving, false)
-               |> put_flash(
-                 :error,
-                 "No estás autorizado para modificar este trigger."
-               )}
-
-            {:error, :not_found} ->
-              {:noreply,
-               socket
-               |> assign(:edit_approving, false)
-               |> put_flash(:error, "Trigger no encontrado.")}
-
-            {:error, _reason} ->
-              {:noreply,
-               socket
-               |> assign(:edit_approving, false)
-               |> put_flash(
-                 :error,
-                 "No se pudo aprobar el trigger. Inténtalo nuevamente."
-               )}
-          end
+  defp refresh_summary(socket) do
+    summary =
+      case Triggers.get_trigger_summary(
+             socket.assigns.current_professional,
+             socket.assigns.patient.id
+           ) do
+        {:ok, summary} -> summary
+        _ -> empty_summary()
       end
-    end
+
+    assign(socket, :summary, summary)
+  end
+
+  defp empty_summary do
+    kind = %{total: 0, active: 0, inactive: 0, fired: 0}
+    %{total: 0, by_kind: %{active: kind, reactive: kind}, by_status: %{active: 0, fired: 0}}
+  end
+
+  # Inactivos covers everything that neither sends nor ended: inactive,
+  # paused, and legacy rows without a message.
+  defp inactive_count(summary),
+    do: summary.total - summary.by_status.active - summary.by_status.fired
+
+  defp reset_forms(socket) do
+    socket
+    |> assign(:form, to_form(default_active_params(), as: "trigger"))
+    |> clear_active_preview()
+    |> assign_reactive_form(default_reactive_params())
+    |> clear_reactive_preview()
+  end
+
+  defp default_active_params do
+    %{
+      "instruction" => "",
+      "schedule_type" => "once",
+      "date" => "",
+      "time" => "",
+      "weekdays" => [],
+      "end_date" => ""
+    }
+  end
+
+  defp clear_active_preview(socket) do
+    socket
+    |> assign(:preview_draft, nil)
+    |> assign(:preview_instruction, nil)
   end
 
   defp reactive?(%{kind: "reactive"}), do: true
   defp reactive?(_trigger), do: false
 
-  # Routes an updated trigger to the stream of its tab.
+  # Routes an updated trigger to the stream of its column.
   defp put_trigger(socket, trigger) do
     if reactive?(trigger),
       do: stream_insert(socket, :reactive_triggers, trigger),
@@ -1103,7 +846,7 @@ defmodule AletheaWeb.TriggersLive.Index do
   # Cooldown and fire-once as sent by the forms; absent keys keep the
   # context defaults.
   defp reactive_options(params) do
-    params
+    (params || %{})
     |> Map.take(["cooldown_hours", "fire_once"])
     |> Map.reject(fn {_key, value} -> value in [nil, ""] end)
   end
@@ -1123,111 +866,691 @@ defmodule AletheaWeb.TriggersLive.Index do
     |> assign(:reactive_preview_instruction, nil)
   end
 
-  defp format_datetime(%DateTime{} = dt) do
-    Calendar.strftime(dt, "%d/%m/%Y %H:%M UTC")
+  # --- Presentation ---
+
+  # A trigger without an approved message (legacy two-phase edit) cannot
+  # send, so it reads as inactive; there is no approval state (S11).
+  defp display_status(%{status: "fired"}), do: "fired"
+  defp display_status(%{approved_text: nil}), do: "inactive"
+  defp display_status(%{status: status}), do: status
+
+  defp unapproved?(%{approved_text: nil}), do: true
+  defp unapproved?(_trigger), do: false
+
+  defp status_label("active"), do: "Activo"
+  defp status_label("inactive"), do: "Inactivo"
+  defp status_label("paused_by_crisis"), do: "Pausado por crisis"
+  defp status_label("paused_by_delivery_failures"), do: "Pausado por fallas de entrega"
+  defp status_label("paused_by_patient"), do: "Pausado por el paciente"
+  defp status_label("fired"), do: "Finalizado"
+  defp status_label(other), do: other
+
+  defp status_tone("active"), do: "ok"
+  defp status_tone("paused_" <> _reason), do: "warn"
+  defp status_tone(_status), do: "neutral"
+
+  defp paused?(status),
+    do: status in ["paused_by_crisis", "paused_by_delivery_failures", "paused_by_patient"]
+
+  defp timezone(%{timezone: tz}) when is_binary(tz) and tz != "", do: tz
+  defp timezone(_), do: @default_timezone
+
+  defp local(%DateTime{} = dt, tz) do
+    case DateTime.shift_zone(dt, tz, @tz_database) do
+      {:ok, local} -> local
+      _ -> dt
+    end
   end
 
-  defp format_datetime(nil), do: ""
+  defp weekday_name(%{} = date), do: date |> Date.day_of_week() |> Schedule.weekday_short_name()
 
-  defp format_date(%Date{} = d) do
-    Calendar.strftime(d, "%d/%m/%Y")
-  end
+  defp hhmm(%{hour: h, minute: m}),
+    do: "#{String.pad_leading(to_string(h), 2, "0")}:#{String.pad_leading(to_string(m), 2, "0")}"
 
+  defp day_month(%{day: d, month: m}), do: "#{d}/#{m}"
+
+  defp format_date(%Date{} = d), do: Calendar.strftime(d, "%d/%m/%Y")
   defp format_date(_), do: ""
+
+  # "Una sola vez · Dom 29/11 · 11:00", "Semanal · Lun, Mié · 18:00",
+  # "Diario · 08:30 · Hasta: 15/12/2026".
+  defp schedule_line(trigger) do
+    tz = timezone(trigger)
+
+    base =
+      case trigger.schedule_type do
+        "daily" ->
+          Enum.join(["Diario", time_label(trigger, tz)], " · ")
+
+        "weekly" ->
+          days =
+            trigger.weekdays
+            |> List.wrap()
+            |> Enum.sort()
+            |> Enum.map(&Schedule.weekday_short_name/1)
+
+          Enum.join(["Semanal", Enum.join(days, ", "), time_label(trigger, tz)], " · ")
+
+        _once ->
+          case trigger.scheduled_at do
+            %DateTime{} = at ->
+              local = local(at, tz)
+              "Una sola vez · #{weekday_name(local)} #{day_month(local)} · #{hhmm(local)}"
+
+            _ ->
+              "Una sola vez"
+          end
+      end
+
+    if trigger.end_date, do: "#{base} · Hasta: #{format_date(trigger.end_date)}", else: base
+  end
+
+  defp time_label(%{time: %Time{} = time}, _tz), do: hhmm(time)
+  defp time_label(%{scheduled_at: %DateTime{} = at}, tz), do: hhmm(local(at, tz))
+  defp time_label(_trigger, _tz), do: ""
+
+  defp reactive_when(trigger) do
+    cooldown = "Enfriamiento: #{trigger.cooldown_hours} h"
+    if trigger.fire_once, do: "Solo una vez · #{cooldown}", else: cooldown
+  end
+
+  defp when_label(trigger) do
+    if reactive?(trigger), do: reactive_when(trigger), else: schedule_line(trigger)
+  end
+
+  # "dom 29/11 · 11:00" in the patient's timezone.
+  defp next_send(%DateTime{} = at, tz) do
+    local = local(at, tz)
+    "#{String.downcase(weekday_name(local))} #{day_month(local)} · #{hhmm(local)}"
+  end
+
+  defp next_send(_at, _tz), do: nil
+
+  # "Jue 26/11 · 18:00" in the patient's timezone.
+  defp firing_when(%DateTime{} = at, tz) do
+    local = local(at, tz)
+    "#{weekday_name(local)} #{day_month(local)} · #{hhmm(local)}"
+  end
+
+  defp firing_when(_at, _tz), do: ""
+
+  defp firing_status(firing) do
+    cond do
+      firing.status == "skipped" -> {"skipped", "Omitido"}
+      reactive?(firing.trigger) -> {"reactive", "Reactivo"}
+      firing.status == "not_delivered" -> {"failed", "No entregado"}
+      firing.message && firing.message.delivery_state == "failed" -> {"failed", "No entregado"}
+      firing.message && firing.message.delivery_state == "sent" -> {"sent", "Enviado"}
+      true -> {"queued", "En cola"}
+    end
+  end
+
+  # A scheduled firing that sent something shows exactly what the patient
+  # received. Skipped and reactive firings have no outbound message of their
+  # own (a reactive one points at the patient's inbound message), so they show
+  # the trigger's message for context.
+  defp firing_text(%{sent_text: text}) when is_binary(text), do: text
+
+  defp firing_text(%{trigger: %{decrypted_approved_text: text}} = firing)
+       when is_binary(text) do
+    if is_nil(firing.message_id) or reactive?(firing.trigger), do: text
+  end
+
+  defp firing_text(_firing), do: nil
+
+  # Closes a sentence with one period even when it already ends in one
+  # (aliases are often initials, such as "Martín R.").
+  defp sentence(text), do: String.trim_trailing(text, ".") <> "."
+
+  # What step 2 says about "Cuándo" for a trigger being created.
+  defp preview_when(%{mode: :edit, when_label: label}, _form, _reactive_form), do: label
+
+  defp preview_when(%{kind: "reactive"}, _form, reactive_form) do
+    params = reactive_form.params || %{}
+    cooldown = "Enfriamiento: #{Map.get(params, "cooldown_hours", "24")} h"
+
+    if Map.get(params, "fire_once") in ["true", true],
+      do: "Solo una vez · #{cooldown}",
+      else: cooldown
+  end
+
+  defp preview_when(_modal, form, _reactive_form) do
+    params = form.params || %{}
+    time = Map.get(params, "time", "")
+    end_date = Map.get(params, "end_date", "")
+
+    base =
+      case Map.get(params, "schedule_type", "once") do
+        "daily" ->
+          Enum.join(["Diario", time], " · ")
+
+        "weekly" ->
+          days =
+            params
+            |> Map.get("weekdays", [])
+            |> List.wrap()
+            |> Enum.map(&parse_weekday/1)
+            |> Enum.sort()
+            |> Enum.map(&Schedule.weekday_short_name/1)
+
+          Enum.join(["Semanal", Enum.join(days, ", "), time], " · ")
+
+        _once ->
+          case Date.from_iso8601(Map.get(params, "date", "")) do
+            {:ok, date} -> "Una sola vez · #{weekday_name(date)} #{day_month(date)} · #{time}"
+            _ -> Enum.join(["Una sola vez", time], " · ")
+          end
+      end
+
+    case Date.from_iso8601(end_date) do
+      {:ok, date} -> "#{base} · Hasta: #{format_date(date)}"
+      _ -> base
+    end
+  end
+
+  defp parse_weekday(value) do
+    case Integer.parse(to_string(value)) do
+      {day, ""} -> day
+      _ -> 0
+    end
+  end
+
+  defp timezone_city(patient) do
+    patient
+    |> timezone()
+    |> String.split("/")
+    |> List.last()
+    |> String.replace("_", " ")
+  end
+
+  defp schedule_type(form), do: (form.params || %{}) |> Map.get("schedule_type", "once")
+
+  defp weekday_checked?(form, day) do
+    to_string(day) in (form.params
+                       |> Map.get("weekdays", [])
+                       |> List.wrap()
+                       |> Enum.map(&to_string/1))
+  end
+
+  defp confirm_event(%{mode: :edit}), do: "save_trigger_edit"
+  defp confirm_event(%{kind: "reactive"}), do: "approve_reactive_trigger"
+  defp confirm_event(_modal), do: "approve_trigger"
+
+  attr :id, :string, required: true
+  attr :status, :string, required: true
+
+  defp status_tag(assigns) do
+    ~H"""
+    <span id={@id} class={["tg-tag", "tg-tag--#{status_tone(@status)}"]}>
+      {status_label(@status)}
+    </span>
+    """
+  end
 
   @impl true
   def render(assigns) do
     ~H"""
-    <div id="triggers-page" class={["triggers-container", @embedded && "is-embedded"]}>
-      <div
+    <div id="triggers-page" class={["tg-page", @embedded && "is-embedded"]}>
+      <.link
         :if={!@embedded}
-        style="display: flex; align-items: center; justify-content: space-between; margin-bottom: 20px;"
+        id="back-to-dashboard-link"
+        navigate={~p"/dashboard/patients/#{@patient.id}"}
+        class="tg-back"
       >
-        <div>
-          <.link
-            id="back-to-dashboard-link"
-            navigate={~p"/dashboard/patients/#{@patient.id}"}
-            class="button-secondary button-secondary--sm"
-            style="margin-bottom: 8px; display: inline-flex; align-items: center; gap: 4px;"
-          >
-            <.icon name="hero-chevron-left" class="size-4" />
-            <span>Volver al dashboard</span>
-          </.link>
-          <h1 class="pt-h1">Triggers · {@patient.alias}</h1>
-          <p class="pt-muted">Programación de mensajes proactivos aprobados.</p>
-        </div>
-      </div>
+        ← Volver al paciente
+      </.link>
 
-      <%!-- Navegación de pestañas --%>
-      <div
-        id="triggers-tabs"
-        class="review-tabs"
-        role="tablist"
-        aria-label="Secciones de triggers"
-      >
-        <button
-          type="button"
-          role="tab"
-          id="tab-active"
-          phx-click="switch_tab"
-          phx-value-tab="active"
-          aria-controls="active-tab-panel"
-          aria-selected={to_string(@active_tab == "active")}
-          class={["review-tab", @active_tab == "active" && "review-tab--active"]}
-        >
-          Activos
-        </button>
-        <button
-          type="button"
-          role="tab"
-          id="tab-reactive"
-          phx-click="switch_tab"
-          phx-value-tab="reactive"
-          aria-controls="reactive-tab-panel"
-          aria-selected={to_string(@active_tab == "reactive")}
-          class={["review-tab", @active_tab == "reactive" && "review-tab--active"]}
-        >
-          Reactivos
-        </button>
-        <button
-          type="button"
-          role="tab"
-          id="tab-history"
-          phx-click="switch_tab"
-          phx-value-tab="history"
-          aria-controls="history-tab-panel"
-          aria-selected={to_string(@active_tab == "history")}
-          class={["review-tab", @active_tab == "history" && "review-tab--active"]}
-        >
-          Historial
-        </button>
-      </div>
-
-      <%!-- Panel de Pestaña Activos --%>
-      <div id="active-tab-panel" hidden={@active_tab != "active"}>
-        <div :if={!@show_active_form} style="margin-bottom: 28px;">
+      <div class="tg-head">
+        <div class="tg-head__intro">
+          <h2 class="tg-head__title">Triggers</h2>
+          <p class="tg-head__lead">
+            Mensajes que Alethea envía por vos: programados en un horario o reactivos a lo que escribe tu paciente. Al crearlo ves el mensaje exacto que va a recibir.
+          </p>
           <button
             type="button"
-            id="new-active-trigger-button"
-            phx-click="show_new_trigger_form"
-            phx-value-kind="active"
-            class="button-primary button-primary--sm"
+            id="new-trigger-button"
+            class="tg-btn tg-btn--primary"
+            phx-click="open_trigger_modal"
           >
-            <.icon name="hero-plus" class="size-4" style="margin-right: 4px;" /> Nuevo trigger activo
+            Nuevo trigger
           </button>
         </div>
-        <%!-- Formulario de Creación de Trigger --%>
-        <div
-          :if={@show_active_form}
-          id="new-active-trigger-card"
-          class="pt-card"
-          style="margin-bottom: 28px;"
-        >
-          <div class="pt-card__head">
-            <span class="pt-h2">Nuevo trigger activo</span>
+        <div id="triggers-counters" class="tg-counters">
+          <div class="tg-counter">
+            <span id="trigger-metric-active" class="tg-counter__value">
+              {@summary.by_status.active}
+            </span>
+            <span class="tg-counter__label">Activos</span>
           </div>
-          <div class="pt-card__body">
-            <.form for={@form} id="trigger-form" phx-change="validate" phx-submit="generate_preview">
+          <div class="tg-counter">
+            <span id="trigger-metric-inactive" class="tg-counter__value">
+              {inactive_count(@summary)}
+            </span>
+            <span class="tg-counter__label">Inactivos</span>
+          </div>
+          <div class="tg-counter">
+            <span id="trigger-metric-fired" class="tg-counter__value">
+              {@summary.by_status.fired}
+            </span>
+            <span class="tg-counter__label">Finalizados</span>
+          </div>
+        </div>
+      </div>
+
+      <div class="tg-columns">
+        <section
+          id="active-triggers-column"
+          class="tg-column"
+          aria-label="Triggers programados"
+        >
+          <div class="tg-column__head">
+            <div class="tg-column__titles">
+              <h3 class="tg-column__title">Triggers activos</h3>
+              <span class="tg-column__sub">programados por horario</span>
+            </div>
+            <span id="active-triggers-total" class="tg-column__sub">
+              {@summary.by_kind.active.total} en total
+            </span>
+          </div>
+
+          <div
+            :if={@summary.by_kind.active.total == 0}
+            id="active-triggers-empty"
+            class="tg-empty"
+          >
+            No hay triggers activos programados para este paciente.
+          </div>
+
+          <div
+            id="active-triggers"
+            class="tg-list"
+            phx-update="stream"
+            phx-viewport-bottom={!@active_triggers_end? && "load_more_active_triggers"}
+          >
+            <article :for={{id, trigger} <- @streams.active_triggers} id={id} class="tg-card">
+              <div id={"active-trigger-#{trigger.id}"} class="tg-card__inner">
+                <div class="tg-card__meta">
+                  <.status_tag
+                    id={"trigger-status-badge-#{trigger.id}"}
+                    status={display_status(trigger)}
+                  />
+                  <span id={"trigger-schedule-badge-#{trigger.id}"} class="tg-card__when">
+                    {schedule_line(trigger)}
+                  </span>
+                </div>
+
+                <p :if={trigger.decrypted_approved_text} class="tg-card__message">
+                  {trigger.decrypted_approved_text}
+                </p>
+                <p :if={unapproved?(trigger)} class="tg-card__message tg-card__message--missing">
+                  Todavía no tiene mensaje. Editalo para ver el mensaje y guardarlo.
+                </p>
+
+                <span class="tg-card__note">
+                  Instrucción original: {trigger.decrypted_instruction || "(Cifrada)"}
+                </span>
+
+                <p
+                  :if={trigger.status == "paused_by_delivery_failures"}
+                  id={"trigger-pause-reason-#{trigger.id}"}
+                  class="tg-card__pause"
+                >
+                  Pausado automáticamente tras 3 fallas consecutivas de entrega. Puedes reanudarlo cuando el canal esté disponible.
+                </p>
+                <p
+                  :if={trigger.status == "paused_by_patient"}
+                  id={"trigger-pause-reason-#{trigger.id}"}
+                  class="tg-card__pause"
+                >
+                  El paciente pausó este trigger con el comando /pausa. Podés reanudarlo cuando corresponda.
+                </p>
+
+                <div class="tg-card__foot">
+                  <span
+                    :if={
+                      display_status(trigger) == "active" &&
+                        next_send(trigger.scheduled_at, timezone(trigger))
+                    }
+                    class="tg-card__next"
+                  >
+                    Próximo envío: {next_send(trigger.scheduled_at, timezone(trigger))}
+                  </span>
+                  <div class="tg-card__actions">
+                    <%= if trigger.status != "fired" do %>
+                      <button
+                        type="button"
+                        id={"edit-trigger-button-#{trigger.id}"}
+                        class="tg-action"
+                        phx-click="edit_trigger"
+                        phx-value-id={trigger.id}
+                      >
+                        Editar
+                      </button>
+                      <%= cond do %>
+                        <% unapproved?(trigger) -> %>
+                        <% trigger.status == "active" -> %>
+                          <button
+                            type="button"
+                            id={"deactivate-trigger-button-#{trigger.id}"}
+                            class="tg-action"
+                            phx-click="deactivate_trigger"
+                            phx-value-id={trigger.id}
+                          >
+                            Desactivar
+                          </button>
+                        <% paused?(trigger.status) -> %>
+                          <button
+                            type="button"
+                            id={"resume-trigger-button-#{trigger.id}"}
+                            class="tg-action"
+                            phx-click="resume_trigger"
+                            phx-value-id={trigger.id}
+                          >
+                            Reanudar
+                          </button>
+                        <% true -> %>
+                          <button
+                            type="button"
+                            id={"activate-trigger-button-#{trigger.id}"}
+                            class="tg-action"
+                            phx-click="activate_trigger"
+                            phx-value-id={trigger.id}
+                          >
+                            Activar
+                          </button>
+                      <% end %>
+                    <% end %>
+                    <button
+                      type="button"
+                      id={"archive-trigger-button-#{trigger.id}"}
+                      class="tg-action tg-action--danger"
+                      phx-click="archive_trigger"
+                      phx-value-id={trigger.id}
+                      data-confirm="¿Eliminar este trigger? Deja de enviarse y desaparece de la lista. Su historial de envíos se conserva."
+                    >
+                      Eliminar
+                    </button>
+                  </div>
+                </div>
+              </div>
+            </article>
+          </div>
+          <div :if={!@active_triggers_end?} class="tg-more">
+            <button
+              type="button"
+              id="load-more-active-triggers"
+              class="tg-action"
+              phx-click="load_more_active_triggers"
+            >
+              Cargar más
+            </button>
+          </div>
+        </section>
+
+        <section
+          id="reactive-triggers-column"
+          class="tg-column"
+          aria-label="Triggers reactivos"
+        >
+          <div class="tg-column__head">
+            <div class="tg-column__titles">
+              <h3 class="tg-column__title">Triggers reactivos</h3>
+              <span class="tg-column__sub">por lo que escribe</span>
+            </div>
+            <span id="reactive-triggers-total" class="tg-column__sub">
+              {@summary.by_kind.reactive.total} en total
+            </span>
+          </div>
+
+          <div
+            :if={@summary.by_kind.reactive.total == 0}
+            id="reactive-triggers-empty"
+            class="tg-empty"
+          >
+            No hay triggers reactivos para este paciente.
+          </div>
+
+          <div
+            id="reactive-triggers"
+            class="tg-list"
+            phx-update="stream"
+            phx-viewport-bottom={!@reactive_triggers_end? && "load_more_reactive_triggers"}
+          >
+            <article :for={{id, trigger} <- @streams.reactive_triggers} id={id} class="tg-card">
+              <div id={"reactive-trigger-#{trigger.id}"} class="tg-card__inner">
+                <div class="tg-card__meta">
+                  <.status_tag
+                    id={"reactive-trigger-status-badge-#{trigger.id}"}
+                    status={display_status(trigger)}
+                  />
+                  <span class="tg-card__when">
+                    <span
+                      :if={trigger.fire_once}
+                      id={"reactive-trigger-fire-once-badge-#{trigger.id}"}
+                    >
+                      Solo una vez ·
+                    </span>
+                    Enfriamiento: {trigger.cooldown_hours} h
+                  </span>
+                </div>
+
+                <div class="tg-card__field">
+                  <span class="tg-card__label">Condición</span>
+                  <p class="tg-card__message">{trigger.decrypted_condition || "(Cifrada)"}</p>
+                </div>
+                <div class="tg-card__field">
+                  <span class="tg-card__label">Mensaje aprobado</span>
+                  <p :if={trigger.decrypted_approved_text} class="tg-card__message">
+                    {trigger.decrypted_approved_text}
+                  </p>
+                  <p
+                    :if={unapproved?(trigger)}
+                    class="tg-card__message tg-card__message--missing"
+                  >
+                    Todavía no tiene mensaje. Editalo para ver el mensaje y guardarlo.
+                  </p>
+                </div>
+
+                <div class="tg-card__foot tg-card__foot--end">
+                  <div class="tg-card__actions">
+                    <button
+                      :if={trigger.status != "fired"}
+                      type="button"
+                      id={"edit-reactive-trigger-button-#{trigger.id}"}
+                      class="tg-action"
+                      phx-click="edit_trigger"
+                      phx-value-id={trigger.id}
+                    >
+                      Editar
+                    </button>
+                    <%= cond do %>
+                      <% unapproved?(trigger) -> %>
+                      <% trigger.status == "active" -> %>
+                        <button
+                          type="button"
+                          id={"deactivate-reactive-trigger-button-#{trigger.id}"}
+                          class="tg-action"
+                          phx-click="deactivate_trigger"
+                          phx-value-id={trigger.id}
+                        >
+                          Desactivar
+                        </button>
+                      <% trigger.status == "paused_by_crisis" -> %>
+                        <button
+                          type="button"
+                          id={"resume-reactive-trigger-button-#{trigger.id}"}
+                          class="tg-action"
+                          phx-click="resume_trigger"
+                          phx-value-id={trigger.id}
+                        >
+                          Reanudar
+                        </button>
+                      <% trigger.status == "inactive" -> %>
+                        <button
+                          type="button"
+                          id={"activate-reactive-trigger-button-#{trigger.id}"}
+                          class="tg-action"
+                          phx-click="activate_trigger"
+                          phx-value-id={trigger.id}
+                        >
+                          Activar
+                        </button>
+                      <% true -> %>
+                    <% end %>
+                    <button
+                      type="button"
+                      id={"archive-reactive-trigger-button-#{trigger.id}"}
+                      class="tg-action tg-action--danger"
+                      phx-click="archive_trigger"
+                      phx-value-id={trigger.id}
+                      data-confirm="¿Eliminar este trigger? Deja de enviarse y desaparece de la lista. Su historial de envíos se conserva."
+                    >
+                      Eliminar
+                    </button>
+                  </div>
+                </div>
+              </div>
+            </article>
+          </div>
+          <div :if={!@reactive_triggers_end?} class="tg-more">
+            <button
+              type="button"
+              id="load-more-reactive-triggers"
+              class="tg-action"
+              phx-click="load_more_reactive_triggers"
+            >
+              Cargar más
+            </button>
+          </div>
+        </section>
+      </div>
+
+      <section id="trigger-firings-section" class="tg-history" aria-label="Historial de envíos">
+        <h3 class="tg-history__title">Historial de envíos</h3>
+
+        <div :if={@firings_empty?} id="trigger-firings-empty" class="tg-empty">
+          No hay envíos en el historial.
+        </div>
+
+        <div
+          id="trigger-firings"
+          phx-update="stream"
+          phx-viewport-bottom={!@firings_end? && "load_more_firings"}
+        >
+          <div :for={{id, firing} <- @streams.firings} id={id} class="tg-history__item">
+            <div id={"firing-#{firing.id}"} class="tg-history__row">
+              <span
+                id={"firing-status-#{firing.id}"}
+                class={["tg-pill", "tg-pill--#{elem(firing_status(firing), 0)}"]}
+              >
+                {elem(firing_status(firing), 1)}
+              </span>
+              <span class="tg-history__when">
+                {firing_when(firing.fired_at, timezone(firing.trigger || @patient))}
+              </span>
+              <span class="tg-history__text">{firing_text(firing)}</span>
+              <%!-- A reactive firing points at the patient's own message, not a produced one;
+                   a skipped firing (#444) has no message at all --%>
+              <.link
+                :if={firing.message_id && not reactive?(firing.trigger)}
+                id={"firing-message-link-#{firing.id}"}
+                navigate={~p"/patients/#{@patient.id}/triggers/messages/#{firing.message_id}"}
+                class="tg-history__link"
+              >
+                Ver mensaje
+              </.link>
+            </div>
+          </div>
+        </div>
+        <div :if={!@firings_end?} class="tg-more">
+          <button
+            type="button"
+            id="load-more-firings"
+            class="tg-action"
+            phx-click="load_more_firings"
+          >
+            Cargar más
+          </button>
+        </div>
+      </section>
+
+      <div :if={@modal} id="trigger-modal-backdrop" class="tg-modal-backdrop">
+        <div
+          id="trigger-modal"
+          class="tg-modal"
+          role="dialog"
+          aria-modal="true"
+          aria-labelledby="trigger-modal-title"
+          phx-window-keydown="close_trigger_modal"
+          phx-key="escape"
+          phx-click-away="close_trigger_modal"
+          phx-mounted={JS.focus_first()}
+        >
+          <div class="tg-modal__head">
+            <div class="tg-modal__titles">
+              <h2 :if={@modal.step == :form} id="trigger-modal-title" class="tg-modal__title">
+                {if @modal.mode == :edit, do: "Editar trigger", else: "Nuevo trigger"}
+              </h2>
+              <p :if={@modal.step == :form} class="tg-modal__sub">
+                {sentence("Para #{@patient.alias}")}
+              </p>
+              <h2 :if={@modal.step == :preview} id="trigger-modal-title" class="tg-modal__title">
+                Este es el mensaje
+              </h2>
+              <p :if={@modal.step == :preview} class="tg-modal__sub">
+                Así lo va a recibir {@patient.alias} por Telegram.
+              </p>
+            </div>
+            <button
+              type="button"
+              id="trigger-modal-close"
+              class="tg-modal__close"
+              aria-label="Cerrar"
+              phx-click="close_trigger_modal"
+            >
+              <.icon name="hero-x-mark" class="size-5" />
+            </button>
+          </div>
+
+          <%= if @modal.step == :form do %>
+            <div
+              :if={@modal.mode == :new}
+              class="tg-switch"
+              role="tablist"
+              aria-label="Tipo de trigger"
+            >
+              <button
+                type="button"
+                role="tab"
+                id="trigger-kind-active"
+                aria-selected={to_string(@modal.kind == "active")}
+                class={["tg-switch__option", @modal.kind == "active" && "is-selected"]}
+                phx-click="switch_trigger_kind"
+                phx-value-kind="active"
+              >
+                Activo · por horario
+              </button>
+              <button
+                type="button"
+                role="tab"
+                id="trigger-kind-reactive"
+                aria-selected={to_string(@modal.kind == "reactive")}
+                class={["tg-switch__option", @modal.kind == "reactive" && "is-selected"]}
+                phx-click="switch_trigger_kind"
+                phx-value-kind="reactive"
+              >
+                Reactivo · por lo que escribe
+              </button>
+            </div>
+
+            <.form
+              :if={@modal.kind == "active"}
+              for={@form}
+              id="trigger-form"
+              class="tg-form"
+              phx-change="validate"
+              phx-submit="generate_preview"
+            >
               <.input
                 id="trigger-instruction-input"
                 field={@form[:instruction]}
@@ -1238,49 +1561,58 @@ defmodule AletheaWeb.TriggersLive.Index do
                 required
               />
 
-              <div style="margin-top: 12px;">
-                <.input
-                  id="trigger-schedule-type-select"
-                  field={@form[:schedule_type]}
-                  type="select"
-                  label="Frecuencia"
-                  options={[
-                    {"Una sola vez", "once"},
-                    {"Diario", "daily"},
-                    {"Semanal", "weekly"}
-                  ]}
-                />
-              </div>
+              <p :if={@modal.mode == :edit} id="trigger-edit-when" class="tg-form__note">
+                Cuándo: {@modal.when_label}
+              </p>
 
-              <%= if (@form[:schedule_type].value || "once") == "weekly" do %>
-                <div id="trigger-weekdays-selector" style="margin-top: 12px;">
-                  <label class="block text-sm font-semibold leading-6 mb-1">Días de la semana</label>
-                  <div style="display: flex; gap: 8px; flex-wrap: wrap;">
-                    <%= for {day_name, day_num} <- [{"Lun", 1}, {"Mar", 2}, {"Mié", 3}, {"Jue", 4}, {"Vie", 5}, {"Sáb", 6}, {"Dom", 7}] do %>
-                      <label
-                        class="pt-weekday-checkbox"
-                        style="display: inline-flex; align-items: center; gap: 4px; padding: 6px 10px; border: 1px solid var(--color-border); border-radius: 6px; cursor: pointer; font-size: 0.9em;"
-                      >
-                        <input
-                          type="checkbox"
-                          id={"trigger-weekday-#{day_num}"}
-                          name="trigger[weekdays][]"
-                          value={to_string(day_num)}
-                          checked={
-                            to_string(day_num) in (List.wrap(@form[:weekdays].value)
-                                                   |> Enum.map(&to_string/1))
-                          }
-                        />
-                        <span>{day_name}</span>
-                      </label>
-                    <% end %>
-                  </div>
-                </div>
-              <% end %>
+              <%= if @modal.mode == :new do %>
+                <fieldset class="tg-fieldset">
+                  <legend class="tg-fieldset__legend">Frecuencia</legend>
+                  <label
+                    :for={
+                      {label, value} <- [
+                        {"Una sola vez", "once"},
+                        {"Diario", "daily"},
+                        {"Semanal", "weekly"}
+                      ]
+                    }
+                    class={["tg-pill-option", schedule_type(@form) == value && "is-selected"]}
+                  >
+                    <input
+                      type="radio"
+                      id={"trigger-schedule-type-#{value}"}
+                      name="trigger[schedule_type]"
+                      value={value}
+                      checked={schedule_type(@form) == value}
+                    />
+                    {label}
+                  </label>
+                </fieldset>
 
-              <%= if (@form[:schedule_type].value || "once") == "once" do %>
-                <div style="display: grid; grid-template-columns: 1fr 1fr; gap: 16px; margin-top: 12px;">
+                <fieldset
+                  :if={schedule_type(@form) == "weekly"}
+                  id="trigger-weekdays-selector"
+                  class="tg-fieldset"
+                >
+                  <legend class="tg-fieldset__legend">Días de la semana</legend>
+                  <label
+                    :for={day <- 1..7}
+                    class={["tg-day-option", weekday_checked?(@form, day) && "is-selected"]}
+                  >
+                    <input
+                      type="checkbox"
+                      id={"trigger-weekday-#{day}"}
+                      name="trigger[weekdays][]"
+                      value={to_string(day)}
+                      checked={weekday_checked?(@form, day)}
+                    />
+                    {Schedule.weekday_short_name(day)}
+                  </label>
+                </fieldset>
+
+                <div class="tg-form__grid">
                   <.input
+                    :if={schedule_type(@form) == "once"}
                     id="trigger-date-input"
                     field={@form[:date]}
                     type="date"
@@ -1291,400 +1623,58 @@ defmodule AletheaWeb.TriggersLive.Index do
                     id="trigger-time-input"
                     field={@form[:time]}
                     type="time"
-                    label={"Hora de envío (#{@patient.timezone || "America/Santiago"})"}
-                    required
-                  />
-                </div>
-              <% else %>
-                <div style="display: grid; grid-template-columns: 1fr 1fr; gap: 16px; margin-top: 12px;">
-                  <.input
-                    id="trigger-time-input"
-                    field={@form[:time]}
-                    type="time"
-                    label={"Hora de envío (#{@patient.timezone || "America/Santiago"})"}
+                    label="Hora de envío"
                     required
                   />
                   <.input
+                    :if={schedule_type(@form) != "once"}
                     id="trigger-end-date-input"
                     field={@form[:end_date]}
                     type="date"
                     label="Fecha de fin (opcional)"
                   />
                 </div>
+                <span class="tg-form__note">
+                  Horario de {timezone_city(@patient)}, el del paciente.
+                </span>
               <% end %>
 
-              <div class="form-actions" style="margin-top: 16px; display: flex; gap: 8px;">
-                <button
-                  type="submit"
-                  id="generate-preview-button"
-                  phx-click="generate_preview"
-                  class="button-secondary button-secondary--sm"
-                >
-                  <.icon name="hero-sparkles" class="size-4" style="margin-right: 4px;" />
-                  Generar vista previa
-                </button>
-                <button
-                  type="button"
-                  id="cancel-new-active-trigger-button"
-                  phx-click="hide_new_trigger_form"
-                  phx-value-kind="active"
-                  class="button-secondary button-secondary--sm"
-                >
-                  Cancelar
-                </button>
-              </div>
-            </.form>
-
-            <%!-- Card de Vista Previa Aprobatoria --%>
-            <%= if @preview_draft do %>
-              <div
-                id="trigger-preview-card"
-                class="pt-card"
-                style="margin-top: 20px; border-left: 4px solid var(--color-primary); background: var(--color-surface-subtle);"
-              >
-                <div class="pt-card__head">
-                  <span class="pt-h3">Vista previa del mensaje para el paciente</span>
-                </div>
-                <div class="pt-card__body">
-                  <p
-                    id="trigger-preview-draft"
-                    style="font-size: 1.1em; line-height: 1.5; margin-bottom: 16px;"
-                  >
-                    {@preview_draft}
-                  </p>
+              <div class="tg-modal__foot">
+                <span class="tg-modal__hint">
+                  En el paso siguiente ves el mensaje exacto que recibe el paciente y lo creás.
+                </span>
+                <div class="tg-modal__buttons">
                   <button
                     type="button"
-                    id="approve-trigger-button"
-                    phx-click="approve_trigger"
-                    phx-disable-with="Programando..."
-                    class="button-primary button-primary--sm"
+                    id="cancel-trigger-modal-button"
+                    class="tg-btn tg-btn--secondary"
+                    phx-click="close_trigger_modal"
                   >
-                    <.icon name="hero-check" class="size-4" style="margin-right: 4px;" />
-                    Aprobar y programar
+                    Cancelar
+                  </button>
+                  <button
+                    type="submit"
+                    id="generate-preview-button"
+                    class="tg-btn tg-btn--primary"
+                    phx-disable-with="Generando..."
+                  >
+                    Ver mensaje
                   </button>
                 </div>
               </div>
-            <% end %>
-          </div>
-        </div>
-
-        <%!-- Lista de Triggers Activos / Gestionables --%>
-        <div>
-          <h2 class="pt-h2" style="margin-bottom: 16px;">Triggers programados</h2>
-
-          <div :if={@active_triggers_empty?} id="active-triggers-empty" class="pt-empty-state">
-            <p class="pt-muted">No hay triggers activos programados para este paciente.</p>
-          </div>
-
-          <div
-            id="active-triggers"
-            class="scroll-panel"
-            phx-update="stream"
-            phx-viewport-bottom={!@active_triggers_end? && "load_more_active_triggers"}
-            style="display: flex; flex-direction: column; gap: 12px;"
-          >
-            <div
-              :for={{id, trigger} <- @streams.active_triggers}
-              id={id}
-              class="pt-card"
-              style="padding: 16px;"
-            >
-              <div id={"active-trigger-#{trigger.id}"}>
-                <div style="display: flex; justify-content: space-between; align-items: flex-start; margin-bottom: 8px;">
-                  <div style="display: flex; align-items: center; flex-wrap: wrap; gap: 6px;">
-                    <%= cond do %>
-                      <% trigger.status == "active" -> %>
-                        <span
-                          id={"trigger-status-badge-#{trigger.id}"}
-                          class="pt-pill pt-pill--active"
-                        >
-                          Activo
-                        </span>
-                      <% trigger.status == "inactive" -> %>
-                        <span
-                          id={"trigger-status-badge-#{trigger.id}"}
-                          class="pt-pill pt-pill--inactive"
-                        >
-                          Inactivo
-                        </span>
-                      <% trigger.status == "paused_by_crisis" -> %>
-                        <span
-                          id={"trigger-status-badge-#{trigger.id}"}
-                          class="pt-pill pt-pill--risk"
-                        >
-                          Pausado por crisis
-                        </span>
-                      <% trigger.status == "paused_by_delivery_failures" -> %>
-                        <span
-                          id={"trigger-status-badge-#{trigger.id}"}
-                          class="pt-pill pt-pill--risk"
-                        >
-                          Pausado por fallas de entrega
-                        </span>
-                      <% trigger.status == "paused_by_patient" -> %>
-                        <span
-                          id={"trigger-status-badge-#{trigger.id}"}
-                          class="pt-pill pt-pill--warning"
-                        >
-                          Pausado por el paciente
-                        </span>
-                      <% trigger.status == "fired" -> %>
-                        <span id={"trigger-status-badge-#{trigger.id}"} class="pt-pill">
-                          Finalizado
-                        </span>
-                      <% true -> %>
-                        <span id={"trigger-status-badge-#{trigger.id}"} class="pt-pill">
-                          {trigger.status}
-                        </span>
-                    <% end %>
-
-                    <%= if is_nil(trigger.approved_text) do %>
-                      <span
-                        id={"trigger-approval-badge-#{trigger.id}"}
-                        class="pt-pill pt-pill--warning"
-                      >
-                        Requiere aprobación
-                      </span>
-                    <% end %>
-
-                    <span
-                      id={"trigger-schedule-badge-#{trigger.id}"}
-                      class="pt-pill"
-                      style="font-size: 0.85em; background: var(--color-surface-subtle);"
-                    >
-                      {Triggers.schedule_badge(trigger)}
-                    </span>
-                    <span class="pt-muted" style="margin-left: 4px; font-size: 0.85em;">
-                      Próximo envío: {format_datetime(trigger.scheduled_at)}
-                    </span>
-                    <%= if trigger.end_date do %>
-                      <span
-                        id={"trigger-end-date-#{trigger.id}"}
-                        class="pt-muted"
-                        style="font-size: 0.85em;"
-                      >
-                        · Hasta: {format_date(trigger.end_date)}
-                      </span>
-                    <% end %>
-                  </div>
-
-                  <%!-- Acciones sobre el trigger --%>
-                  <div class="trigger-actions" style="display: flex; gap: 6px; align-items: center;">
-                    <%= if trigger.status != "fired" do %>
-                      <%= if @editing_trigger_id != trigger.id do %>
-                        <button
-                          type="button"
-                          id={"edit-trigger-button-#{trigger.id}"}
-                          phx-click="edit_trigger"
-                          phx-value-id={trigger.id}
-                          class="button-secondary button-secondary--sm"
-                        >
-                          Editar
-                        </button>
-
-                        <%= cond do %>
-                          <% trigger.status == "active" -> %>
-                            <button
-                              type="button"
-                              id={"deactivate-trigger-button-#{trigger.id}"}
-                              phx-click="deactivate_trigger"
-                              phx-value-id={trigger.id}
-                              class="button-secondary button-secondary--sm text-amber-600 hover:text-amber-700"
-                            >
-                              Desactivar
-                            </button>
-                          <% trigger.status in ["paused_by_crisis", "paused_by_delivery_failures", "paused_by_patient"] -> %>
-                            <button
-                              type="button"
-                              id={"resume-trigger-button-#{trigger.id}"}
-                              phx-click="resume_trigger"
-                              phx-value-id={trigger.id}
-                              class="button-secondary button-secondary--sm text-emerald-600 hover:text-emerald-700"
-                            >
-                              Reanudar
-                            </button>
-                          <% true -> %>
-                            <button
-                              type="button"
-                              id={"activate-trigger-button-#{trigger.id}"}
-                              phx-click="activate_trigger"
-                              phx-value-id={trigger.id}
-                              class="button-secondary button-secondary--sm text-emerald-600 hover:text-emerald-700"
-                            >
-                              Activar
-                            </button>
-                        <% end %>
-                      <% end %>
-                    <% end %>
-                    <button
-                      type="button"
-                      id={"archive-trigger-button-#{trigger.id}"}
-                      phx-click="archive_trigger"
-                      phx-value-id={trigger.id}
-                      data-confirm="¿Eliminar este trigger? Deja de enviarse y desaparece de la lista. Su historial de envíos se conserva."
-                      class="button-secondary button-secondary--sm text-red-600 hover:text-red-700"
-                    >
-                      Eliminar
-                    </button>
-                  </div>
-                </div>
-
-                <p style="font-size: 1em; margin-bottom: 6px;">
-                  <strong>Mensaje aprobado:</strong>
-                  <%= if trigger.decrypted_approved_text do %>
-                    {trigger.decrypted_approved_text}
-                  <% else %>
-                    <span class="pt-muted italic">Pendiente de aprobación</span>
-                  <% end %>
-                </p>
-                <p class="pt-muted" style="font-size: 0.85em;">
-                  <em>Instrucción original:</em> {trigger.decrypted_instruction || "(Cifrada)"}
-                </p>
-
-                <%= if trigger.status == "paused_by_delivery_failures" do %>
-                  <div
-                    id={"trigger-pause-reason-#{trigger.id}"}
-                    class="pt-alert pt-alert--warning"
-                    style="margin-top: 8px; margin-bottom: 8px; padding: 8px 12px; border-radius: 6px; font-size: 0.9em; background: var(--color-surface-subtle); border-left: 3px solid #f59e0b;"
-                  >
-                    Pausado automáticamente tras 3 fallas consecutivas de entrega. Puedes reanudarlo cuando el canal esté disponible.
-                  </div>
-                <% end %>
-
-                <%= if trigger.status == "paused_by_patient" do %>
-                  <div
-                    id={"trigger-pause-reason-#{trigger.id}"}
-                    class="pt-alert pt-alert--warning"
-                    style="margin-top: 8px; margin-bottom: 8px; padding: 8px 12px; border-radius: 6px; font-size: 0.9em; background: var(--color-surface-subtle); border-left: 3px solid #f59e0b;"
-                  >
-                    El paciente pausó este trigger con el comando /pausa. Podés reanudarlo cuando corresponda.
-                  </div>
-                <% end %>
-
-                <%!-- Formulario de edición inline cuando @editing_trigger_id == trigger.id --%>
-                <%= if @editing_trigger_id == trigger.id and @edit_form do %>
-                  <div
-                    id={"edit-trigger-section-#{trigger.id}"}
-                    style="margin-top: 16px; padding-top: 16px; border-top: 1px solid var(--color-border);"
-                  >
-                    <.form
-                      for={@edit_form}
-                      id={"edit-trigger-form-#{trigger.id}"}
-                      phx-change="validate_edit"
-                      phx-submit="save_and_preview_edit"
-                    >
-                      <input type="hidden" name="trigger_id" value={trigger.id} />
-                      <.input
-                        id={"edit-instruction-input-#{trigger.id}"}
-                        field={@edit_form[:instruction]}
-                        type="textarea"
-                        label="Instrucción terapéutica"
-                        rows="3"
-                        required
-                      />
-
-                      <div class="form-actions" style="margin-top: 12px; display: flex; gap: 8px;">
-                        <button
-                          type="submit"
-                          id={"generate-edit-preview-button-#{trigger.id}"}
-                          class="button-secondary button-secondary--sm"
-                        >
-                          <.icon name="hero-sparkles" class="size-4" style="margin-right: 4px;" />
-                          Generar vista previa
-                        </button>
-                        <button
-                          type="button"
-                          id={"cancel-edit-button-#{trigger.id}"}
-                          phx-click="cancel_edit"
-                          phx-value-id={trigger.id}
-                          class="button-secondary button-secondary--sm"
-                        >
-                          Cancelar
-                        </button>
-                      </div>
-                    </.form>
-
-                    <%!-- Card de Vista Previa Aprobatoria para Edit --%>
-                    <%= if @edit_preview_trigger_id == trigger.id and @edit_preview_draft do %>
-                      <div
-                        id={"edit-preview-card-#{trigger.id}"}
-                        class="pt-card"
-                        style="margin-top: 16px; border-left: 4px solid var(--color-primary); background: var(--color-surface-subtle); padding: 12px;"
-                      >
-                        <div class="pt-card__head" style="margin-bottom: 8px;">
-                          <span class="pt-h3">Nueva vista previa del mensaje</span>
-                        </div>
-                        <div class="pt-card__body">
-                          <p
-                            id={"edit-preview-draft-#{trigger.id}"}
-                            style="font-size: 1.05em; line-height: 1.5; margin-bottom: 12px;"
-                          >
-                            {@edit_preview_draft}
-                          </p>
-                          <button
-                            type="button"
-                            id={"approve-edit-button-#{trigger.id}"}
-                            phx-click="approve_edit"
-                            phx-value-id={trigger.id}
-                            phx-disable-with="Aprobando..."
-                            class="button-primary button-primary--sm"
-                          >
-                            <.icon name="hero-check" class="size-4" style="margin-right: 4px;" />
-                            Aprobar cambio
-                          </button>
-                        </div>
-                      </div>
-                    <% end %>
-                  </div>
-                <% end %>
-              </div>
-            </div>
-          </div>
-          <div :if={!@active_triggers_end?} class="scroll-panel__more">
-            <button
-              type="button"
-              id="load-more-active-triggers"
-              class="button-secondary button-secondary--sm"
-              phx-click="load_more_active_triggers"
-            >
-              Cargar más
-            </button>
-          </div>
-        </div>
-      </div>
-      <%!-- Panel de Pestaña Reactivos (#448) --%>
-      <div id="reactive-tab-panel" hidden={@active_tab != "reactive"}>
-        <div :if={!@show_reactive_form} style="margin-bottom: 28px;">
-          <button
-            type="button"
-            id="new-reactive-trigger-button"
-            phx-click="show_new_trigger_form"
-            phx-value-kind="reactive"
-            class="button-primary button-primary--sm"
-          >
-            <.icon name="hero-plus" class="size-4" style="margin-right: 4px;" />
-            Nuevo trigger reactivo
-          </button>
-        </div>
-        <div
-          :if={@show_reactive_form}
-          id="new-reactive-trigger-card"
-          class="pt-card"
-          style="margin-bottom: 28px;"
-        >
-          <div class="pt-card__head"><span class="pt-h2">Nuevo trigger reactivo</span></div>
-
-          <div class="pt-card__body">
-            <p class="pt-muted" style="margin-bottom: 12px;">
-              Cuando el paciente escriba algo que coincida con la condición, Alethea integrará el mensaje aprobado en su respuesta. Se dispara como máximo una vez por período de enfriamiento.
-            </p>
+            </.form>
 
             <.form
+              :if={@modal.kind == "reactive"}
               for={@reactive_form}
               id="reactive-trigger-form"
+              class="tg-form"
               phx-change="validate_reactive"
               phx-submit="generate_reactive_preview"
             >
+              <p class="tg-form__explain">
+                Cuando el paciente escriba algo que coincida con la condición, Alethea envía el mensaje, como máximo una vez por período de enfriamiento.
+              </p>
               <.input
                 id="reactive-trigger-condition-input"
                 field={@reactive_form[:condition]}
@@ -1694,30 +1684,26 @@ defmodule AletheaWeb.TriggersLive.Index do
                 rows="2"
                 required
               />
-              <div style="margin-top: 12px;">
-                <.input
-                  id="reactive-trigger-instruction-input"
-                  field={@reactive_form[:instruction]}
-                  type="textarea"
-                  label="Instrucción terapéutica"
-                  placeholder="Escribe la instrucción en lenguaje clínico (ej. Retomar el ejercicio de comunicación asertiva)..."
-                  rows="3"
-                  required
-                />
-              </div>
-
-              <div style="margin-top: 12px;">
-                <.input
-                  id="reactive-trigger-cooldown-input"
-                  field={@reactive_form[:cooldown_hours]}
-                  type="number"
-                  label="Enfriamiento (horas)"
-                  min="1"
-                  step="1"
-                />
-              </div>
-
-              <div style="margin-top: 12px;">
+              <.input
+                id="reactive-trigger-instruction-input"
+                field={@reactive_form[:instruction]}
+                type="textarea"
+                label="Instrucción terapéutica"
+                placeholder="Escribe la instrucción en lenguaje clínico (ej. Retomar el ejercicio de comunicación asertiva)..."
+                rows="3"
+                required
+              />
+              <div class="tg-form__row">
+                <div class="tg-form__cooldown">
+                  <.input
+                    id="reactive-trigger-cooldown-input"
+                    field={@reactive_form[:cooldown_hours]}
+                    type="number"
+                    label="Enfriamiento (horas)"
+                    min="1"
+                    step="1"
+                  />
+                </div>
                 <.input
                   id="reactive-trigger-fire-once-input"
                   field={@reactive_form[:fire_once]}
@@ -1726,350 +1712,87 @@ defmodule AletheaWeb.TriggersLive.Index do
                 />
               </div>
 
-              <div class="form-actions" style="margin-top: 16px; display: flex; gap: 8px;">
-                <button
-                  type="submit"
-                  id="generate-reactive-preview-button"
-                  class="button-secondary button-secondary--sm"
-                >
-                  <.icon name="hero-sparkles" class="size-4" style="margin-right: 4px;" />
-                  Generar vista previa
-                </button>
-                <button
-                  type="button"
-                  id="cancel-new-reactive-trigger-button"
-                  phx-click="hide_new_trigger_form"
-                  phx-value-kind="reactive"
-                  class="button-secondary button-secondary--sm"
-                >
-                  Cancelar
-                </button>
-              </div>
-            </.form>
-
-            <%= if @reactive_preview_draft do %>
-              <div
-                id="reactive-trigger-preview-card"
-                class="pt-card"
-                style="margin-top: 20px; border-left: 4px solid var(--color-primary); background: var(--color-surface-subtle);"
-              >
-                <div class="pt-card__head">
-                  <span class="pt-h3">Vista previa del mensaje para el paciente</span>
-                </div>
-                <div class="pt-card__body">
-                  <p class="pt-muted" style="font-size: 0.85em; margin-bottom: 8px;">
-                    <em>Condición:</em> {@reactive_preview_condition}
-                  </p>
-                  <p
-                    id="reactive-trigger-preview-draft"
-                    style="font-size: 1.1em; line-height: 1.5; margin-bottom: 16px;"
-                  >
-                    {@reactive_preview_draft}
-                  </p>
+              <div class="tg-modal__foot">
+                <span class="tg-modal__hint">
+                  En el paso siguiente ves el mensaje exacto que recibe el paciente y lo creás.
+                </span>
+                <div class="tg-modal__buttons">
                   <button
                     type="button"
-                    id="approve-reactive-trigger-button"
-                    phx-click="approve_reactive_trigger"
-                    phx-disable-with="Aprobando..."
-                    class="button-primary button-primary--sm"
+                    id="cancel-trigger-modal-button"
+                    class="tg-btn tg-btn--secondary"
+                    phx-click="close_trigger_modal"
                   >
-                    <.icon name="hero-check" class="size-4" style="margin-right: 4px;" />
-                    Aprobar trigger reactivo
+                    Cancelar
+                  </button>
+                  <button
+                    type="submit"
+                    id="generate-reactive-preview-button"
+                    class="tg-btn tg-btn--primary"
+                    phx-disable-with="Generando..."
+                  >
+                    Ver mensaje
                   </button>
                 </div>
               </div>
-            <% end %>
-          </div>
-        </div>
+            </.form>
+          <% else %>
+            <div id="trigger-preview-step" class="tg-preview">
+              <div class="tg-preview__chat">
+                <p id="trigger-preview-draft" class="tg-preview__bubble">
+                  {if @modal.kind == "reactive", do: @reactive_preview_draft, else: @preview_draft}
+                </p>
+                <span class="tg-preview__caption">Alethea · Telegram</span>
+              </div>
 
-        <div>
-          <h2 class="pt-h2" style="margin-bottom: 16px;">Triggers reactivos</h2>
-
-          <div :if={@reactive_triggers_empty?} id="reactive-triggers-empty" class="pt-empty-state">
-            <p class="pt-muted">No hay triggers reactivos para este paciente.</p>
-          </div>
-
-          <div
-            id="reactive-triggers"
-            class="scroll-panel"
-            phx-update="stream"
-            phx-viewport-bottom={!@reactive_triggers_end? && "load_more_reactive_triggers"}
-            style="display: flex; flex-direction: column; gap: 12px;"
-          >
-            <div
-              :for={{id, trigger} <- @streams.reactive_triggers}
-              id={id}
-              class="pt-card"
-              style="padding: 16px;"
-            >
-              <div id={"reactive-trigger-#{trigger.id}"}>
-                <div style="display: flex; justify-content: space-between; align-items: flex-start; margin-bottom: 8px;">
-                  <div style="display: flex; align-items: center; flex-wrap: wrap; gap: 6px;">
-                    <%= cond do %>
-                      <% trigger.status == "active" -> %>
-                        <span
-                          id={"reactive-trigger-status-badge-#{trigger.id}"}
-                          class="pt-pill pt-pill--active"
-                        >
-                          Activo
-                        </span>
-                      <% trigger.status == "inactive" -> %>
-                        <span
-                          id={"reactive-trigger-status-badge-#{trigger.id}"}
-                          class="pt-pill pt-pill--inactive"
-                        >
-                          Inactivo
-                        </span>
-                      <% trigger.status == "paused_by_crisis" -> %>
-                        <span
-                          id={"reactive-trigger-status-badge-#{trigger.id}"}
-                          class="pt-pill pt-pill--risk"
-                        >
-                          Pausado por crisis
-                        </span>
-                      <% true -> %>
-                        <span id={"reactive-trigger-status-badge-#{trigger.id}"} class="pt-pill">
-                          {trigger.status}
-                        </span>
-                    <% end %>
-
-                    <%= if is_nil(trigger.approved_text) do %>
-                      <span class="pt-pill pt-pill--warning">Requiere aprobación</span>
-                    <% end %>
-
-                    <span
-                      :if={trigger.fire_once}
-                      id={"reactive-trigger-fire-once-badge-#{trigger.id}"}
-                      class="pt-pill"
-                    >
-                      Solo una vez
-                    </span>
-                    <span class="pt-muted" style="margin-left: 4px; font-size: 0.85em;">
-                      Enfriamiento: {trigger.cooldown_hours} h
-                    </span>
-                  </div>
-
-                  <div class="trigger-actions" style="display: flex; gap: 6px; align-items: center;">
-                    <button
-                      :if={@editing_reactive_id != trigger.id}
-                      type="button"
-                      id={"edit-reactive-trigger-button-#{trigger.id}"}
-                      phx-click="edit_reactive_trigger"
-                      phx-value-id={trigger.id}
-                      class="button-secondary button-secondary--sm"
-                    >
-                      Editar
-                    </button>
-                    <%= cond do %>
-                      <% trigger.status == "active" -> %>
-                        <button
-                          type="button"
-                          id={"deactivate-reactive-trigger-button-#{trigger.id}"}
-                          phx-click="deactivate_trigger"
-                          phx-value-id={trigger.id}
-                          class="button-secondary button-secondary--sm text-amber-600 hover:text-amber-700"
-                        >
-                          Desactivar
-                        </button>
-                      <% trigger.status == "paused_by_crisis" -> %>
-                        <button
-                          type="button"
-                          id={"resume-reactive-trigger-button-#{trigger.id}"}
-                          phx-click="resume_trigger"
-                          phx-value-id={trigger.id}
-                          class="button-secondary button-secondary--sm text-emerald-600 hover:text-emerald-700"
-                        >
-                          Reanudar
-                        </button>
-                      <% trigger.status == "inactive" -> %>
-                        <button
-                          type="button"
-                          id={"activate-reactive-trigger-button-#{trigger.id}"}
-                          phx-click="activate_trigger"
-                          phx-value-id={trigger.id}
-                          class="button-secondary button-secondary--sm text-emerald-600 hover:text-emerald-700"
-                        >
-                          Activar
-                        </button>
-                      <% true -> %>
-                    <% end %>
-                    <button
-                      type="button"
-                      id={"archive-reactive-trigger-button-#{trigger.id}"}
-                      phx-click="archive_trigger"
-                      phx-value-id={trigger.id}
-                      data-confirm="¿Eliminar este trigger? Deja de enviarse y desaparece de la lista. Su historial de envíos se conserva."
-                      class="button-secondary button-secondary--sm text-red-600 hover:text-red-700"
-                    >
-                      Eliminar
-                    </button>
-                  </div>
+              <dl class="tg-preview__facts">
+                <div class="tg-preview__fact">
+                  <dt>Tipo</dt>
+                  <dd id="trigger-preview-kind">
+                    {if @modal.kind == "reactive",
+                      do: "Reactivo · por lo que escribe",
+                      else: "Activo · por horario"}
+                  </dd>
                 </div>
+                <div class="tg-preview__fact">
+                  <dt>Cuándo</dt>
+                  <dd id="trigger-preview-when">{preview_when(@modal, @form, @reactive_form)}</dd>
+                </div>
+                <div :if={@modal.kind == "reactive"} class="tg-preview__fact tg-preview__fact--wide">
+                  <dt>Condición</dt>
+                  <dd id="trigger-preview-condition">{@reactive_preview_condition}</dd>
+                </div>
+                <div class="tg-preview__fact tg-preview__fact--wide">
+                  <dt>Tu instrucción</dt>
+                  <dd id="trigger-preview-instruction">
+                    {if @modal.kind == "reactive",
+                      do: @reactive_preview_instruction,
+                      else: @preview_instruction}
+                  </dd>
+                </div>
+              </dl>
 
-                <p style="font-size: 1em; margin-bottom: 6px;">
-                  <strong>Condición:</strong> {trigger.decrypted_condition || "(Cifrada)"}
-                </p>
-                <p style="font-size: 1em; margin-bottom: 6px;">
-                  <strong>Mensaje aprobado:</strong>
-                  <%= if trigger.decrypted_approved_text do %>
-                    {trigger.decrypted_approved_text}
-                  <% else %>
-                    <span class="pt-muted italic">Pendiente de aprobación</span>
-                  <% end %>
-                </p>
-
-                <p class="pt-muted" style="font-size: 0.85em;">
-                  <em>Instrucción original:</em> {trigger.decrypted_instruction || "(Cifrada)"}
-                </p>
-
-                <%= if @editing_reactive_id == trigger.id and @reactive_edit_form do %>
-                  <.form
-                    for={@reactive_edit_form}
-                    id={"reactive-trigger-edit-form-#{trigger.id}"}
-                    phx-change="validate_reactive_edit"
-                    phx-submit="save_reactive_edit"
-                    style="margin-top: 12px;"
-                  >
-                    <.input
-                      id={"reactive-trigger-edit-condition-input-#{trigger.id}"}
-                      field={@reactive_edit_form[:condition]}
-                      type="textarea"
-                      label="Condición"
-                      rows="2"
-                    />
-                    <div style="margin-top: 12px;">
-                      <.input
-                        id={"reactive-trigger-edit-cooldown-input-#{trigger.id}"}
-                        field={@reactive_edit_form[:cooldown_hours]}
-                        type="number"
-                        label="Enfriamiento (horas)"
-                        min="1"
-                        step="1"
-                      />
-                    </div>
-
-                    <div style="margin-top: 12px;">
-                      <.input
-                        id={"reactive-trigger-edit-fire-once-input-#{trigger.id}"}
-                        field={@reactive_edit_form[:fire_once]}
-                        type="checkbox"
-                        label="Disparar solo una vez"
-                      />
-                    </div>
-
-                    <div class="form-actions" style="margin-top: 16px; display: flex; gap: 8px;">
-                      <button
-                        type="submit"
-                        id={"save-reactive-trigger-button-#{trigger.id}"}
-                        class="button-primary button-primary--sm"
-                      >
-                        Guardar
-                      </button>
-                      <button
-                        type="button"
-                        id={"cancel-reactive-trigger-edit-button-#{trigger.id}"}
-                        phx-click="cancel_edit_reactive"
-                        phx-value-id={trigger.id}
-                        class="button-secondary button-secondary--sm"
-                      >
-                        Cancelar
-                      </button>
-                    </div>
-                  </.form>
-                <% end %>
+              <div class="tg-modal__foot">
+                <button
+                  type="button"
+                  id="trigger-preview-back"
+                  class="tg-link-button"
+                  phx-click="back_to_trigger_form"
+                >
+                  ← Cambiar la instrucción
+                </button>
+                <button
+                  type="button"
+                  id="create-trigger-button"
+                  class="tg-btn tg-btn--primary"
+                  phx-click={confirm_event(@modal)}
+                  phx-disable-with="Guardando..."
+                >
+                  {if @modal.mode == :edit, do: "Guardar cambios", else: "Crear trigger"}
+                </button>
               </div>
             </div>
-          </div>
-          <div :if={!@reactive_triggers_end?} class="scroll-panel__more">
-            <button
-              type="button"
-              id="load-more-reactive-triggers"
-              class="button-secondary button-secondary--sm"
-              phx-click="load_more_reactive_triggers"
-            >
-              Cargar más
-            </button>
-          </div>
-        </div>
-      </div>
-      <%!-- Panel de Pestaña Historial --%>
-      <div id="history-tab-panel" hidden={@active_tab != "history"}>
-        <div>
-          <h2 class="pt-h2" style="margin-bottom: 16px;">Historial de envíos</h2>
-
-          <div :if={@firings_empty?} id="trigger-firings-empty" class="pt-empty-state">
-            <p class="pt-muted">No hay envíos en el historial.</p>
-          </div>
-
-          <div
-            id="trigger-firings"
-            class="scroll-panel"
-            phx-update="stream"
-            phx-viewport-bottom={!@firings_end? && "load_more_firings"}
-            style="display: flex; flex-direction: column; gap: 12px;"
-          >
-            <div
-              :for={{id, firing} <- @streams.firings}
-              id={id}
-              class="pt-card"
-              style="padding: 16px; display: flex; justify-content: space-between; align-items: center;"
-            >
-              <div id={"firing-#{firing.id}"}>
-                <div style="margin-bottom: 4px;">
-                  <%= cond do %>
-                    <% firing.status == "skipped" -> %>
-                      <span id={"firing-status-#{firing.id}"} class="pt-pill pt-pill--neutral">
-                        Omitido
-                      </span>
-                    <% reactive?(firing.trigger) -> %>
-                      <span id={"firing-status-#{firing.id}"} class="pt-pill">Reactivo</span>
-                    <% firing.status == "not_delivered" or (firing.message && firing.message.delivery_state == "failed") -> %>
-                      <span id={"firing-status-#{firing.id}"} class="pt-pill pt-pill--risk">
-                        No entregado
-                      </span>
-                    <% firing.message && firing.message.delivery_state == "sent" -> %>
-                      <span id={"firing-status-#{firing.id}"} class="pt-pill pt-pill--sent">
-                        Enviado
-                      </span>
-                    <% true -> %>
-                      <span id={"firing-status-#{firing.id}"} class="pt-pill pt-pill--queued">
-                        En cola
-                      </span>
-                  <% end %>
-                  <span class="pt-muted" style="margin-left: 8px; font-size: 0.85em;">
-                    Disparado el: {format_datetime(firing.fired_at)}
-                  </span>
-                </div>
-                <p class="pt-muted" style="font-size: 0.85em;">
-                  ID del trigger: {firing.trigger_id}
-                </p>
-              </div>
-
-              <%!-- A reactive firing points at the patient's own message, not a produced one;
-                   a skipped firing (#444) has no message at all --%>
-              <div>
-                <%= if firing.message_id && not reactive?(firing.trigger) do %>
-                  <.link
-                    id={"firing-message-link-#{firing.id}"}
-                    navigate={~p"/patients/#{@patient.id}/triggers/messages/#{firing.message_id}"}
-                    class="button-secondary button-secondary--sm"
-                  >
-                    Ver mensaje
-                  </.link>
-                <% end %>
-              </div>
-            </div>
-          </div>
-          <div :if={!@firings_end?} class="scroll-panel__more">
-            <button
-              type="button"
-              id="load-more-firings"
-              class="button-secondary button-secondary--sm"
-              phx-click="load_more_firings"
-            >
-              Cargar más
-            </button>
-          </div>
+          <% end %>
         </div>
       </div>
     </div>

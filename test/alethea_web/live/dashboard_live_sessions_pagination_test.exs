@@ -26,7 +26,7 @@ defmodule AletheaWeb.DashboardLiveSessionsPaginationTest do
 
       assert has_element?(view, "#session-summaries-panel.scroll-panel")
       assert session_item_count(view) == 20
-      assert has_element?(view, "#load-more-session-summaries", "Cargar más")
+      assert has_element?(view, "#load-more-session-summaries", "Ver sesiones anteriores")
       assert render(view) =~ "Sesión número 1."
       refute render(view) =~ "Sesión número 21."
 
@@ -75,6 +75,15 @@ defmodule AletheaWeb.DashboardLiveSessionsPaginationTest do
       patient: patient
     } do
       insert_sessions(patient, 3)
+
+      # Resumen shows the weekly summary once the patient has written
+      # (a patient who never wrote sees the onboarding, app-redesign S6).
+      Alethea.Repo.insert!(%Alethea.Clinical.Message{
+        patient_id: patient.id,
+        direction: "inbound",
+        encrypted_content: "ciphertext",
+        timestamp: DateTime.utc_now() |> DateTime.truncate(:second)
+      })
 
       {:ok, _weekly} =
         Alethea.Clinical.save_summary(%{
