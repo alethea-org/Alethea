@@ -102,27 +102,41 @@ defmodule AletheaWeb.DashboardTriggersSummaryLiveTest do
       conn: conn,
       patient: patient
     } do
-      {:ok, view, _html} = live(conn, ~p"/dashboard/patients/#{patient.id}")
+      {:ok, view, _html} = live(conn, ~p"/dashboard/patients/#{patient.id}/triggers")
 
       assert has_element?(view, "#triggers-summary-card")
       assert has_element?(view, "#triggers-summary-empty")
-      assert has_element?(view, "#triggers-card-manage-link")
       assert has_element?(view, "#trigger-metric-active", "0")
       assert has_element?(view, "#trigger-metric-inactive", "0")
       assert has_element?(view, "#trigger-metric-fired", "0")
       refute has_element?(view, "#trigger-metric-needs-approval")
     end
 
-    test "links directly to the patient's triggers management page", %{
+    test "the metrics sit on top of the Triggers tab, not in Resumen", %{
       conn: conn,
       patient: patient
     } do
       {:ok, view, _html} = live(conn, ~p"/dashboard/patients/#{patient.id}")
+      refute has_element?(view, "#triggers-summary-card")
 
-      assert has_element?(
-               view,
-               "#triggers-card-manage-link[href='/patients/#{patient.id}/triggers']"
-             )
+      render_patch(view, ~p"/dashboard/patients/#{patient.id}/triggers")
+
+      assert has_element?(view, "#tab-triggers #triggers-summary-card")
+      assert find_live_child(view, "embedded-triggers-#{patient.id}")
+      refute has_element?(view, "#triggers-card-manage-link")
+    end
+
+    test "entering the Triggers tab recounts", %{
+      conn: conn,
+      professional: professional,
+      patient: patient
+    } do
+      {:ok, view, _html} = live(conn, ~p"/dashboard/patients/#{patient.id}")
+
+      create_trigger!(professional, patient, %{status: "active", approved: true})
+      render_patch(view, ~p"/dashboard/patients/#{patient.id}/triggers")
+
+      assert has_element?(view, "#triggers-total-badge", "1")
     end
 
     test "renders current counts by status and kind with approval-required kept separate", %{
@@ -135,7 +149,7 @@ defmodule AletheaWeb.DashboardTriggersSummaryLiveTest do
       create_trigger!(professional, patient, %{status: "inactive", approved: true})
       create_trigger!(professional, patient, %{status: "fired", approved: true})
 
-      {:ok, view, _html} = live(conn, ~p"/dashboard/patients/#{patient.id}")
+      {:ok, view, _html} = live(conn, ~p"/dashboard/patients/#{patient.id}/triggers")
 
       assert has_element?(view, "#triggers-summary-card")
       refute has_element?(view, "#triggers-summary-empty")
@@ -175,16 +189,14 @@ defmodule AletheaWeb.DashboardTriggersSummaryLiveTest do
       create_trigger!(professional, patient1, %{status: "active"})
       create_trigger!(professional, patient1, %{status: "inactive"})
 
-      {:ok, view, _html} = live(conn, ~p"/dashboard/patients/#{patient1.id}")
+      {:ok, view, _html} = live(conn, ~p"/dashboard/patients/#{patient1.id}/triggers")
 
       assert has_element?(view, "#trigger-metric-active", "1")
       assert has_element?(view, "#trigger-metric-inactive", "1")
       assert has_element?(view, "#triggers-total-badge", "2")
 
-      # Switch to Patient 2
-      view
-      |> element("a[href='/dashboard/patients/#{patient2.id}']")
-      |> render_click()
+      # Switch to Patient 2 within the same view
+      render_patch(view, ~p"/dashboard/patients/#{patient2.id}/triggers")
 
       # Counts must reflect Patient 2 (0 triggers), no leakage from Patient 1
       assert has_element?(view, "#triggers-summary-empty")
@@ -198,7 +210,7 @@ defmodule AletheaWeb.DashboardTriggersSummaryLiveTest do
       professional: professional,
       patient: patient
     } do
-      {:ok, view, _html} = live(conn, ~p"/dashboard/patients/#{patient.id}")
+      {:ok, view, _html} = live(conn, ~p"/dashboard/patients/#{patient.id}/triggers")
 
       assert has_element?(view, "#triggers-summary-empty")
       assert has_element?(view, "#trigger-metric-active", "0")
@@ -207,7 +219,7 @@ defmodule AletheaWeb.DashboardTriggersSummaryLiveTest do
       trigger = create_trigger!(professional, patient, %{status: "active"})
 
       # Re-navigate/patch to dashboard
-      {:ok, view, _html} = live(conn, ~p"/dashboard/patients/#{patient.id}")
+      {:ok, view, _html} = live(conn, ~p"/dashboard/patients/#{patient.id}/triggers")
 
       assert has_element?(view, "#trigger-metric-active", "1")
       refute has_element?(view, "#triggers-summary-empty")
@@ -216,7 +228,7 @@ defmodule AletheaWeb.DashboardTriggersSummaryLiveTest do
       Triggers.deactivate_trigger(professional, patient.id, trigger.id)
 
       # Return to dashboard
-      {:ok, view, _html} = live(conn, ~p"/dashboard/patients/#{patient.id}")
+      {:ok, view, _html} = live(conn, ~p"/dashboard/patients/#{patient.id}/triggers")
 
       assert has_element?(view, "#trigger-metric-active", "0")
       assert has_element?(view, "#trigger-metric-inactive", "1")
@@ -242,7 +254,7 @@ defmodule AletheaWeb.DashboardTriggersSummaryLiveTest do
 
       # The logged-in professional attempts to visit foreign patient's dashboard
       assert {:error, {:live_redirect, %{to: "/dashboard"}}} =
-               live(conn, ~p"/dashboard/patients/#{foreign_patient.id}")
+               live(conn, ~p"/dashboard/patients/#{foreign_patient.id}/triggers")
     end
   end
 end

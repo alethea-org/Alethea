@@ -121,7 +121,7 @@ defmodule AletheaWeb.TargetBehaviorLive.New do
               </button>
               <.link
                 id="cancel-target-behavior-link"
-                navigate={~p"/dashboard/patients/#{@patient.id}"}
+                navigate={~p"/dashboard/patients/#{@patient.id}/conductas"}
                 class="button-secondary button-secondary--sm"
               >
                 Cancelar

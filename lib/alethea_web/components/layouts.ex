@@ -169,6 +169,13 @@ defmodule AletheaWeb.Layouts do
         path: ~p"/patients",
         icon: "hero-users",
         view: AletheaWeb.PatientLive.Index
+      },
+      %{
+        id: "settings",
+        label: "Configuración",
+        path: ~p"/settings",
+        icon: "hero-user-circle",
+        view: AletheaWeb.AccountSettingsLive
       }
     ]
   end

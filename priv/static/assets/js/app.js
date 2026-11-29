@@ -7,13 +7,18 @@ document.querySelectorAll("[role=alert][data-flash]").forEach((el) => {
 
 // Handle modal show/hide
 window.addEventListener("js:show-modal", (e) => {
-  const el = document.getElementById(e.detail.id);
+  const el = e.detail && e.detail.id ? document.getElementById(e.detail.id) : e.target;
   if (el && el.showModal) el.showModal();
 });
 
 window.addEventListener("js:hide-modal", (e) => {
-  const el = document.getElementById(e.detail.id);
+  const el = e.detail && e.detail.id ? document.getElementById(e.detail.id) : e.target;
   if (el && el.close) el.close();
+});
+
+// Journaling: clicking a session summary scrolls its first message into view.
+window.addEventListener("alethea:scroll-into-view", (e) => {
+  e.target.scrollIntoView({ behavior: "smooth", block: "center" });
 });
 
 // Consultation chat — keeps the thread pinned to the newest message while

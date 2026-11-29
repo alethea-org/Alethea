@@ -27,7 +27,6 @@ defmodule AletheaWeb.PatientLive.Index do
       socket
       |> assign(:patients, patients)
       |> assign(:selected_patient, nil)
-      |> stream(:patients, patients)
 
     {:ok, socket}
   end
@@ -42,7 +41,12 @@ defmodule AletheaWeb.PatientLive.Index do
     patient = Accounts.get_patient!(legacy_patient_id)
 
     if patient.professional_id == socket.assigns.current_professional.id do
-      {:noreply, stream_insert(socket, :patients, patient)}
+      patients =
+        Enum.map(socket.assigns.patients, fn current ->
+          if current.id == patient.id, do: patient, else: current
+        end)
+
+      {:noreply, assign(socket, :patients, patients)}
     else
       {:noreply, socket}
     end
@@ -55,8 +59,7 @@ defmodule AletheaWeb.PatientLive.Index do
 
       {:noreply,
        socket
-       |> assign(:patients, patients)
-       |> stream(:patients, patients, reset: true)}
+       |> assign(:patients, patients)}
     else
       {:noreply, socket}
     end
@@ -106,7 +109,6 @@ defmodule AletheaWeb.PatientLive.Index do
          socket
          |> put_flash(:info, "Paciente registrado exitosamente.")
          |> assign(:patients, patients)
-         |> stream(:patients, patients, reset: true)
          |> push_patch(to: ~p"/patients")}
 
       {:error, %Ecto.Changeset{} = changeset} ->
@@ -230,86 +232,15 @@ defmodule AletheaWeb.PatientLive.Index do
         </.link>
       </div>
 
-      <nav :if={@patients != []} id="patients-list" phx-update="stream" class="patient-grid">
-        <div
-          :for={{dom_id, patient} <- @streams.patients}
-          id={dom_id}
-          class={["patient-card", patient.urgent_intervention && "patient-card--risk"]}
-        >
-          <div class="patient-card__head">
-            <span class={[
-              "pt-avatar patient-card__avatar",
-              patient.urgent_intervention && "pt-avatar--risk"
-            ]}>
-              {initials(patient.alias)}
-            </span>
-            <div style="min-width:0;">
-              <div class="patient-card__name">{patient.alias}</div>
-
-              <div class="patient-card__meta">{schedule_label(patient)}</div>
-            </div>
-          </div>
-
-          <div class="patient-card__foot">
-            <span style="display:flex; align-items:center; gap:6px; font-size:12px;">
-              <span class={[
-                "status-dot",
-                if(patient.urgent_intervention, do: "status-dot--risk", else: "status-dot--ok")
-              ]}>
-              </span> {if patient.urgent_intervention,
-                do: "Intervención urgente",
-                else: "En seguimiento"}
-            </span>
-          </div>
-
-          <div class="patient-card__actions" style="display:flex; gap:8px; margin-top:12px;">
-            <.link
-              navigate={~p"/dashboard?patient_id=#{patient.id}"}
-              class="button-secondary button-secondary--sm"
-            >
-              Dashboard
-            </.link>
-            <.link
-              navigate={~p"/patients/#{patient.id}/consultation"}
-              class="button-primary button-primary--sm"
-            >
-              Consulta clínica
-            </.link>
-          </div>
-        </div>
-      </nav>
+      <%!-- One directory for every patient: search, filters and the
+           urgent-first order live in the shared PatientSearch component. --%>
+      <.live_component
+        :if={@patients != []}
+        module={AletheaWeb.DashboardLive.Components.PatientSearch}
+        id="patient-search"
+        patients={@patients}
+      />
     </div>
     """
-  end
-
-  defp initials(patient_alias) when is_binary(patient_alias) do
-    patient_alias
-    |> String.split()
-    |> Enum.map(&String.first/1)
-    |> Enum.take(2)
-    |> Enum.join()
-    |> String.upcase()
-  end
-
-  defp initials(_), do: "?"
-
-  # One line, not two halves: without a scheduled day there is no time
-  # to print either, so the card says "Sin horario" instead of
-  # "Sin horario · sin hora".
-  defp schedule_label(%{session_day_of_week: day, session_time: time}) when not is_nil(day) do
-    "#{format_session_day(day)} · #{format_session_time(time)}"
-  end
-
-  defp schedule_label(_), do: "Sin horario"
-
-  defp format_session_day(day) do
-    days = ["", "Lun", "Mar", "Mié", "Jue", "Vie", "Sáb", "Dom"]
-    Enum.at(days, day, "Sin día")
-  end
-
-  defp format_session_time(nil), do: "sin hora"
-
-  defp format_session_time(time) do
-    Calendar.strftime(time, "%H:%M")
   end
 end

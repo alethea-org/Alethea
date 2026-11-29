@@ -18,7 +18,16 @@ defmodule AletheaWeb.SessionRecordingLive.Index do
   alias Alethea.ClinicalRecord.SessionRecordings
 
   @impl true
+  # Rendered inside a tab of the patient view (`AletheaWeb.DashboardLive`).
+  def mount(:not_mounted_at_router, %{"patient_id" => patient_id} = session, socket) do
+    case AletheaWeb.EmbeddedTab.authenticate(session, socket) do
+      {:cont, socket} -> mount(%{"patient_id" => patient_id}, session, socket)
+      {:halt, socket} -> {:ok, socket}
+    end
+  end
+
   def mount(%{"patient_id" => patient_id}, _session, socket) do
+    socket = assign_new(socket, :embedded, fn -> false end)
     professional = socket.assigns.current_professional
 
     with %{} = patient <- Accounts.get_patient_for_professional(professional.id, patient_id),
@@ -315,9 +324,10 @@ defmodule AletheaWeb.SessionRecordingLive.Index do
       assign(assigns, :capture_enabled?, assigns.consent? and assigns.transcription_enabled?)
 
     ~H"""
-    <div class="session-recordings" style="max-width: 840px; margin: 0 auto; padding: 24px;">
+    <div class={["session-recordings", @embedded && "is-embedded"]}>
       <div style="margin-bottom: 20px;">
         <.link
+          :if={!@embedded}
           id="back-to-dashboard-link"
           navigate={~p"/dashboard/patients/#{@patient.id}"}
           class="button-secondary button-secondary--sm"
@@ -326,7 +336,7 @@ defmodule AletheaWeb.SessionRecordingLive.Index do
           <.icon name="hero-chevron-left" class="size-4" />
           <span>Volver al dashboard</span>
         </.link>
-        <h1 class="pt-h1">Sesiones grabadas · {@patient.alias}</h1>
+        <h1 :if={!@embedded} class="pt-h1">Sesiones grabadas · {@patient.alias}</h1>
         <p class="pt-muted">
           Grabá la sesión desde acá. El audio se guarda cifrado mientras grabás, la transcripción se suma a la historia clínica del paciente y el audio se elimina al terminar.
         </p>

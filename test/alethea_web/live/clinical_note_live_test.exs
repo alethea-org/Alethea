@@ -35,15 +35,15 @@ defmodule AletheaWeb.ClinicalNoteLiveTest do
     } do
       {:ok, view, _html} = live(conn, ~p"/dashboard/patients/#{patient.id}")
 
-      assert has_element?(view, "#patient-clinical-notes-link")
-      assert has_element?(view, "#patient-clinical-notes-action")
+      assert has_element?(
+               view,
+               "#patient-tab-notas[href='/dashboard/patients/#{patient.id}/notas']"
+             )
 
-      {:ok, notes_view, _html} =
-        view
-        |> element("#patient-clinical-notes-link")
-        |> render_click()
-        |> follow_redirect(conn, ~p"/patients/#{patient.id}/clinical-notes")
+      view |> element("#patient-tab-notas") |> render_click()
+      assert_patch(view, ~p"/dashboard/patients/#{patient.id}/notas")
 
+      notes_view = find_live_child(view, "embedded-notas-#{patient.id}")
       assert has_element?(notes_view, "#clinical-note-form")
     end
   end

@@ -1,5 +1,7 @@
 defmodule AletheaWeb.DashboardLive do
   use AletheaWeb, :live_view
+
+  @patient_tab_ids ~w(resumen journaling chat-clinico notas sesiones triggers conductas configuracion)
   import Ecto.Query
   require Logger
   alias Alethea.Accounts
@@ -56,13 +58,10 @@ defmodule AletheaWeb.DashboardLive do
         DateTime.utc_now() |> DateTime.to_date() |> Date.day_of_week()
       )
       |> assign(:chat_decrypted, false)
-      |> assign(:bot_settings_open, false)
-      |> assign(:crisis_form, to_form(%{"crisis_message" => professional.crisis_message}))
-      |> assign(:welcome_form, to_form(%{"welcome_message" => professional.welcome_message}))
-      |> assign(
-        :professional_timezone_form,
-        to_form(%{"timezone" => professional.timezone || "Etc/UTC"})
-      )
+      |> assign(:tab, "resumen")
+      |> assign(:chat_message_count, 0)
+      |> assign(:alias_form, nil)
+      |> assign(:vault_info, nil)
       |> assign(:patient_timezone_form, nil)
       |> assign(:trigger_summary, nil)
 
@@ -97,7 +96,7 @@ defmodule AletheaWeb.DashboardLive do
       |> assign(:telegram_statuses, telegram_statuses)
       |> assign(:invited_ids, MapSet.new())
       |> assign(:invite_panel, nil)
-      |> stream(:decrypted_messages, [])
+      |> stream(:decrypted_messages, [], dom_id: &"journaling-message-#{&1.id}")
       |> stream(:target_behaviors, [], dom_id: &"target-behavior-#{&1.id}")
 
     {:ok, socket}
@@ -107,9 +106,8 @@ defmodule AletheaWeb.DashboardLive do
     {:noreply, apply_action(socket, socket.assigns.live_action, params)}
   end
 
-  defp apply_action(socket, :index, params) do
+  defp apply_action(socket, :index, _params) do
     socket
-    |> assign(:picker, picker_from_params(params))
     |> assign(:by_day, by_day(socket.assigns.patients))
     |> assign(:selected_patient, nil)
     |> assign(:patient_timezone_form, nil)
@@ -122,29 +120,124 @@ defmodule AletheaWeb.DashboardLive do
 
   defp apply_action(socket, :show, %{"id" => id} = params) do
     patient = find_patient(socket, id)
+    tab = Map.get(params, "tab", "resumen")
 
-    if patient do
-      # Auditoría de visualización de perfil (solo en modo real, IDs de mock no son UUIDs válidos)
-      if valid_uuid?(id) do
-        Accounts.log_action(%{
-          action: "VIEW_PATIENT_PROFILE",
-          resource_type: "Patient",
-          resource_id: patient.id,
-          professional_id: socket.assigns.current_professional.id
-        })
-      end
+    cond do
+      is_nil(patient) ->
+        socket
+        |> put_flash(:error, "Paciente no encontrado o no autorizado.")
+        |> push_patch(to: ~p"/dashboard")
 
-      socket
-      |> assign(:picker, picker_from_params(params))
-      |> assign(:by_day, by_day(socket.assigns.patients))
-      |> assign(:chat_decrypted, false)
-      |> stream(:decrypted_messages, [], reset: true)
-      |> load_patient_details(patient)
-      |> load_target_behaviors(patient)
+      tab not in @patient_tab_ids ->
+        push_patch(socket, to: ~p"/dashboard/patients/#{patient.id}")
+
+      # Switching tabs on the same patient keeps everything already loaded.
+      # The decrypted chat is the exception: its stream items are dropped
+      # from server memory once sent, so leaving Journaling locks it
+      # again and coming back asks for a new (audited) decrypt.
+      same_patient?(socket, patient) ->
+        socket
+        |> assign(:tab, tab)
+        |> lock_chat_unless(tab == "journaling")
+        |> reload_summaries_if(tab == "journaling", patient)
+        |> refresh_trigger_summary_if(tab == "triggers", patient)
+
+      true ->
+        open_patient(socket, patient, id, tab)
+    end
+  end
+
+  # Stream items are sent once and then dropped from server memory. The
+  # summaries only render in the Journaling tab, so entering it from
+  # another tab has to send the first page again.
+  defp reload_summaries_if(socket, false, _patient), do: socket
+
+  defp reload_summaries_if(socket, true, patient) do
+    use_mock? = socket.assigns.use_mock_data
+    summary_dek = if use_mock?, do: nil, else: Alethea.Clinical.summary_reading_dek(patient.id)
+    load_first_session_summaries_page(socket, patient, use_mock?, summary_dek)
+  end
+
+  # The trigger metrics sit on top of the Triggers tab, whose own page
+  # can change them, so entering the tab recounts.
+  defp refresh_trigger_summary_if(socket, false, _patient), do: socket
+
+  defp refresh_trigger_summary_if(socket, true, patient),
+    do: assign(socket, :trigger_summary, trigger_summary_for(socket, patient))
+
+  defp lock_chat_unless(socket, true), do: socket
+
+  defp lock_chat_unless(socket, false) do
+    socket
+    |> assign(:chat_decrypted, false)
+    |> assign(:chat_message_count, 0)
+    |> stream(:decrypted_messages, [], reset: true)
+  end
+
+  defp same_patient?(socket, patient) do
+    case socket.assigns.selected_patient do
+      %{id: id} -> id == patient.id
+      _ -> false
+    end
+  end
+
+  defp open_patient(socket, patient, id, tab) do
+    # Auditoría de visualización de perfil (solo en modo real, IDs de mock no son UUIDs válidos)
+    if valid_uuid?(id) do
+      Accounts.log_action(%{
+        action: "VIEW_PATIENT_PROFILE",
+        resource_type: "Patient",
+        resource_id: patient.id,
+        professional_id: socket.assigns.current_professional.id
+      })
+    end
+
+    socket
+    |> assign(:tab, tab)
+    |> assign(:by_day, by_day(socket.assigns.patients))
+    |> assign(:chat_decrypted, false)
+    |> assign(:chat_message_count, 0)
+    |> assign(:alias_form, alias_form(patient))
+    |> assign(:vault_info, vault_info(socket, patient))
+    |> stream(:decrypted_messages, [], reset: true)
+    |> load_patient_details(patient)
+    |> load_target_behaviors(patient)
+  end
+
+  # Tabs of the patient view, in display order: `{url segment, label}`.
+  @patient_tabs [
+    {"resumen", "Resumen"},
+    {"journaling", "Journaling"},
+    {"chat-clinico", "Chat clínico"},
+    {"notas", "Notas clínicas"},
+    {"sesiones", "Sesiones grabadas"},
+    {"triggers", "Triggers"},
+    {"conductas", "Conductas objetivo"},
+    {"configuracion", "Configuración"}
+  ]
+
+  defp patient_tabs, do: @patient_tabs
+
+  # Tabs whose content is an existing LiveView, rendered as a child.
+  defp embedded_view("chat-clinico"), do: AletheaWeb.ConsultationLive
+  defp embedded_view("notas"), do: AletheaWeb.ClinicalNoteLive.Index
+  defp embedded_view("sesiones"), do: AletheaWeb.SessionRecordingLive.Index
+  defp embedded_view("triggers"), do: AletheaWeb.TriggersLive.Index
+
+  defp alias_form(patient), do: to_form(%{"alias" => patient.alias}, as: :patient)
+
+  # Display-only facts about the patient's key — never key material.
+  defp vault_info(socket, patient) do
+    if socket.assigns.use_mock_data or not valid_uuid?(patient.id) do
+      nil
     else
-      socket
-      |> put_flash(:error, "Paciente no encontrado o no autorizado.")
-      |> push_patch(to: ~p"/dashboard")
+      case Accounts.get_encryption_key_for_patient(patient.id) do
+        %{version: version, inserted_at: inserted_at} ->
+          %{version: version, inserted_at: inserted_at}
+
+        _ ->
+          nil
+      end
     end
   end
 
@@ -180,10 +273,48 @@ defmodule AletheaWeb.DashboardLive do
     socket =
       socket
       |> assign(:chat_decrypted, true)
-      |> stream(:decrypted_messages, decrypted_messages, reset: true)
+      |> assign(:chat_message_count, message_count)
+      |> stream(:decrypted_messages, journaling_messages(decrypted_messages, socket), reset: true)
 
     {:noreply, socket}
   end
+
+  # Patient settings act only on the already-authorized selected patient,
+  # and only on a real record (mock-mode patients are plain maps).
+  def handle_event(event, _params, %{assigns: %{selected_patient: patient}} = socket)
+      when event in ~w(save_patient_alias archive_patient unarchive_patient) and
+             not is_struct(patient, Accounts.Patient) do
+    {:noreply, socket}
+  end
+
+  def handle_event("save_patient_alias", %{"patient" => %{"alias" => new_alias}}, socket) do
+    patient = socket.assigns.selected_patient
+
+    case Accounts.update_patient_alias(patient, new_alias) do
+      {:ok, updated} ->
+        Accounts.log_action(%{
+          action: "UPDATE_PATIENT_ALIAS",
+          resource_type: "Patient",
+          resource_id: updated.id,
+          professional_id: socket.assigns.current_professional.id
+        })
+
+        {:noreply,
+         socket
+         |> replace_patient(updated)
+         |> assign(:alias_form, alias_form(updated))
+         |> put_flash(:info, "Alias actualizado.")}
+
+      {:error, %Ecto.Changeset{} = changeset} ->
+        {:noreply, assign(socket, :alias_form, to_form(changeset, as: :patient))}
+    end
+  end
+
+  def handle_event("archive_patient", _params, socket),
+    do: set_patient_status(socket, "archived", "ARCHIVE_PATIENT", "Paciente archivado.")
+
+  def handle_event("unarchive_patient", _params, socket),
+    do: set_patient_status(socket, "active", "UNARCHIVE_PATIENT", "Paciente reactivado.")
 
   def handle_event("load_more_session_summaries", _params, socket) do
     {:noreply, load_more_session_summaries(socket)}
@@ -244,116 +375,6 @@ defmodule AletheaWeb.DashboardLive do
     else
       {:error, _reason} ->
         {:noreply, put_flash(socket, :error, "Horario inválido: elegí un día y una hora.")}
-    end
-  end
-
-  # Socket-bound open state for the bot settings disclosure (#287): a
-  # native <details> collapses on every LiveView re-render, losing the
-  # open state right after saving a message.
-  def handle_event("toggle-bot-settings", _params, socket) do
-    {:noreply, assign(socket, :bot_settings_open, not socket.assigns.bot_settings_open)}
-  end
-
-  def handle_event("save_crisis_message", %{"crisis_message" => message}, socket) do
-    professional = socket.assigns.current_professional
-
-    case Accounts.update_professional(professional, %{crisis_message: message}) do
-      {:ok, updated_professional} ->
-        socket =
-          socket
-          |> put_flash(:info, "Mensaje de contención actualizado.")
-          |> assign(:current_professional, updated_professional)
-          # Rebuild the form from the persisted value (#287): the saved
-          # message must re-render in the textarea.
-          |> assign(
-            :crisis_form,
-            to_form(%{"crisis_message" => updated_professional.crisis_message})
-          )
-
-        {:noreply, socket}
-
-      {:error, _changeset} ->
-        {:noreply, put_flash(socket, :error, "Error al guardar el mensaje.")}
-    end
-  end
-
-  def handle_event("save_welcome_message", %{"welcome_message" => message}, socket) do
-    professional = socket.assigns.current_professional
-
-    case Accounts.update_professional(professional, %{welcome_message: message}) do
-      {:ok, updated_professional} ->
-        socket =
-          socket
-          |> put_flash(:info, "Mensaje de bienvenida actualizado.")
-          |> assign(:current_professional, updated_professional)
-          # Rebuild the form from the persisted value (#287): the saved
-          # message must re-render in the textarea.
-          |> assign(
-            :welcome_form,
-            to_form(%{"welcome_message" => updated_professional.welcome_message})
-          )
-
-        {:noreply, socket}
-
-      {:error, _changeset} ->
-        {:noreply, put_flash(socket, :error, "Error al guardar el mensaje.")}
-    end
-  end
-
-  def handle_event("save_professional_timezone", params, socket) do
-    timezone = params["timezone"] || get_in(params, ["professional", "timezone"]) || ""
-    professional = socket.assigns.current_professional
-
-    if socket.assigns.use_mock_data do
-      if Alethea.Accounts.Timezone.valid?(timezone) do
-        updated_professional = %{professional | timezone: timezone}
-
-        socket =
-          socket
-          |> put_flash(:info, "Zona horaria del profesional actualizada.")
-          |> assign(:current_professional, updated_professional)
-          |> assign(
-            :professional_timezone_form,
-            to_form(%{"timezone" => updated_professional.timezone})
-          )
-
-        {:noreply, socket}
-      else
-        socket =
-          socket
-          |> put_flash(:error, "Zona horaria inválida.")
-          |> assign(
-            :professional_timezone_form,
-            to_form(%{"timezone" => professional.timezone || "Etc/UTC"})
-          )
-
-        {:noreply, socket}
-      end
-    else
-      case Accounts.update_professional(professional, %{timezone: timezone}) do
-        {:ok, updated_professional} ->
-          socket =
-            socket
-            |> put_flash(:info, "Zona horaria del profesional actualizada.")
-            |> assign(:current_professional, updated_professional)
-            |> assign(
-              :professional_timezone_form,
-              to_form(%{"timezone" => updated_professional.timezone})
-            )
-
-          {:noreply, socket}
-
-        {:error, _changeset} ->
-          socket =
-            socket
-            |> put_flash(:error, "Zona horaria inválida.")
-            |> assign(
-              :professional_timezone_form,
-              to_form(%{"timezone" => professional.timezone || "Etc/UTC"})
-            )
-
-          {:noreply, socket}
-      end
     end
   end
 
@@ -612,6 +633,130 @@ defmodule AletheaWeb.DashboardLive do
     end
   end
 
+  @invite_hint "Tu paciente todavía no se conectó a Telegram. Invitalo para empezar. " <>
+                 "Generá un enlace de Telegram para que el paciente se conecte a Alethea. " <>
+                 "El código de 6 dígitos vence a los 10 minutos."
+
+  # Telegram connection status as a pill ("Conectado" / "Sin conectar").
+  attr :patient, :map, required: true
+  attr :telegram_statuses, :map, required: true
+
+  defp tg_status_pill(assigns) do
+    ~H"""
+    <span id={"tg-status-" <> @patient.id} class={tg_status_class(@telegram_statuses, @patient.id)}>
+      {tg_status_label(@telegram_statuses, @patient.id)}
+    </span>
+    """
+  end
+
+  # Invitar / Regenerar. `tooltip` wraps it with the hover explanation.
+  attr :patient, :map, required: true
+  attr :telegram_statuses, :map, required: true
+  attr :invited_ids, :any, required: true
+  attr :tooltip, :boolean, default: false
+
+  defp tg_invite_button(assigns) do
+    assigns = assign(assigns, :hint, @invite_hint)
+
+    ~H"""
+    <span class={@tooltip && "has-tooltip"} data-tooltip={@tooltip && @hint}>
+      <button
+        id={"tg-btn-" <> @patient.id}
+        type="button"
+        phx-click={tg_button_event(@telegram_statuses, @patient.id, @invited_ids)}
+        phx-value-id={@patient.id}
+        disabled={tg_status(@telegram_statuses, @patient.id) == :connected}
+        aria-description={@tooltip && @hint}
+        class="button-secondary button-secondary--sm"
+      >
+        {tg_button_label(@telegram_statuses, @patient.id, @invited_ids)}
+      </button>
+    </span>
+    """
+  end
+
+  # The generated link and 6-digit code.
+  attr :patient, :map, required: true
+  attr :invite_panel, :map, default: nil
+
+  defp invite_panel(assigns) do
+    ~H"""
+    <%!-- Invite disclosure — an inline region, never a modal: the
+         professional reads the code off the screen while talking to
+         the patient, so it must not trap focus or hide the column
+         behind it. --%>
+    <section
+      :if={@invite_panel && @invite_panel.patient_id == @patient.id}
+      id="telegram-invite-panel"
+      role="region"
+      aria-live="polite"
+      aria-labelledby="invite-panel-title"
+      class="invite-panel"
+    >
+      <div class="invite-panel__head">
+        <div>
+          <h3 id="invite-panel-title" class="invite-panel__title">
+            Invitación para <span id="invite-patient-alias">{@invite_panel.patient_alias}</span>
+          </h3>
+
+          <p class="pta-hint">Compartí una de estas opciones con el paciente.</p>
+        </div>
+
+        <button
+          id="invite-dismiss"
+          type="button"
+          phx-click="dismiss_invite"
+          aria-label="Ocultar invitación"
+          class="button-secondary button-secondary--sm"
+        >
+          Ocultar
+        </button>
+      </div>
+
+      <p :if={@invite_panel.deep_link} class="pta-hint" style="margin:0 0 6px;">
+        Enlace de Telegram
+      </p>
+
+      <.link
+        :if={@invite_panel.deep_link}
+        id="invite-deep-link"
+        href={@invite_panel.deep_link}
+        target="_blank"
+        rel="noopener noreferrer"
+        class="pta-code-link"
+        style="margin-bottom:14px;"
+      >
+        {@invite_panel.deep_link}
+      </.link>
+      <p class="pta-hint" style="margin:0 0 6px;">Código de 6 dígitos</p>
+
+      <div id="invite-six-digit" class="pta-code" style="margin-bottom:14px;">
+        {@invite_panel.six_digit_code}
+      </div>
+
+      <div class="invite-panel__foot">
+        <p class="pta-hint" style="margin:0;">
+          Vence a las
+          <span id="invite-expires-at" class="pta-hint__strong">
+            {Calendar.strftime(@invite_panel.expires_at, "%H:%M")}
+          </span>
+          — el paciente tiene 10 minutos para usarlo.
+        </p>
+
+        <button
+          id="invite-regenerate"
+          type="button"
+          phx-click="regenerate_invite"
+          phx-value-id={@invite_panel.patient_id}
+          class="button-secondary button-secondary--sm"
+        >
+          Regenerar
+        </button>
+      </div>
+    </section>
+    """
+  end
+
   # --- Template helpers for the Telegram invite UI ---
 
   defp tg_status(statuses, patient_id), do: Map.get(statuses, patient_id, :not_connected)
@@ -747,15 +892,7 @@ defmodule AletheaWeb.DashboardLive do
         Alethea.Clinical.list_daily_emotion_scores(patient.id, seven_days_ago)
       end
 
-    trigger_summary =
-      if use_mock? or not valid_uuid?(patient.id) do
-        default_trigger_summary()
-      else
-        case Triggers.get_trigger_summary(socket.assigns.current_professional, patient.id) do
-          {:ok, summary} -> summary
-          _ -> default_trigger_summary()
-        end
-      end
+    trigger_summary = trigger_summary_for(socket, patient)
 
     socket
     |> assign(:selected_patient, patient)
@@ -785,6 +922,17 @@ defmodule AletheaWeb.DashboardLive do
     case ClinicalRecord.list_target_behaviors(socket.assigns.current_professional, patient.id) do
       {:ok, target_behaviors} -> target_behaviors
       {:error, _reason} -> []
+    end
+  end
+
+  defp trigger_summary_for(socket, patient) do
+    if socket.assigns.use_mock_data or not valid_uuid?(patient.id) do
+      default_trigger_summary()
+    else
+      case Triggers.get_trigger_summary(socket.assigns.current_professional, patient.id) do
+        {:ok, summary} -> summary
+        _ -> default_trigger_summary()
+      end
     end
   end
 
@@ -1199,15 +1347,7 @@ defmodule AletheaWeb.DashboardLive do
     match?({:ok, _}, Ecto.UUID.cast(id))
   end
 
-  # ── Editorial picker helpers (#116) ────────────────────────────────
-  #
-  # The editorial dashboard carries a `?picker=chips|week` URL param
-  # that toggles between a chip rail (with the patient search
-  # component) and a Mon–Sun agenda. The helpers below are tiny,
-  # view-layer only — no domain logic.
-
-  defp picker_from_params(%{"picker" => "week"}), do: "week"
-  defp picker_from_params(_), do: "chips"
+  # ── My-week helpers — view-layer only, no domain logic ──────────────
 
   defp by_day(patients) do
     Enum.group_by(patients, & &1.session_day_of_week)
@@ -1263,13 +1403,104 @@ defmodule AletheaWeb.DashboardLive do
   defp status_pill("Crítico"), do: "pt-pill--danger"
   defp status_pill(_), do: "pt-pill--neutral"
 
-  # Picker toggle patches — preserve the picker when switching
-  # between chips and week, and the patient id when one is active.
-  defp picker_path(nil, picker) do
-    ~p"/dashboard?picker=#{picker}"
+  defp set_patient_status(socket, status, audit_action, message) do
+    patient = socket.assigns.selected_patient
+
+    case Accounts.update_patient(patient, %{status: status}) do
+      {:ok, updated} ->
+        Accounts.log_action(%{
+          action: audit_action,
+          resource_type: "Patient",
+          resource_id: updated.id,
+          professional_id: socket.assigns.current_professional.id
+        })
+
+        {:noreply, socket |> replace_patient(updated) |> put_flash(:info, message)}
+
+      {:error, _changeset} ->
+        {:noreply, put_flash(socket, :error, "No se pudo actualizar el paciente.")}
+    end
   end
 
-  defp picker_path(%{id: id}, picker) do
-    ~p"/dashboard/patients/#{id}?picker=#{picker}"
+  # Keeps the selected patient and the caseload list in sync after an update.
+  defp replace_patient(socket, updated) do
+    patients =
+      Enum.map(socket.assigns.patients, fn patient ->
+        if patient.id == updated.id, do: updated, else: patient
+      end)
+
+    socket
+    |> assign(:selected_patient, updated)
+    |> assign(:patients, patients)
+    |> assign(:by_day, by_day(patients))
   end
+
+  # Journaling column: oldest message first. Each message carries its
+  # dominant emotion (`emotion_analyses`) and the id of the journaling
+  # session summary whose period contains it, so clicking a summary can
+  # highlight its messages in the browser without another decrypt.
+  defp journaling_messages(messages, socket) do
+    messages = Enum.sort_by(messages, & &1.timestamp, DateTime)
+
+    {emotions, summaries} =
+      if socket.assigns.use_mock_data or messages == [] do
+        {%{}, []}
+      else
+        patient_id = socket.assigns.selected_patient.id
+
+        emotions =
+          messages |> Enum.map(& &1.id) |> Alethea.Clinical.dominant_emotions_for_messages()
+
+        oldest = List.first(messages).timestamp
+
+        summaries =
+          Alethea.Clinical.list_session_summaries(patient_id, DateTime.add(oldest, -1, :day))
+
+        {emotions, summaries}
+      end
+
+    {tagged, _seen} =
+      Enum.map_reduce(messages, MapSet.new(), fn msg, seen ->
+        session_id = session_for(msg.timestamp, summaries)
+        first? = session_id != nil and not MapSet.member?(seen, session_id)
+
+        msg =
+          msg
+          |> Map.put(:emotion, Map.get(emotions, msg.id))
+          |> Map.put(:session_id, session_id)
+          |> Map.put(:session_first?, first?)
+
+        {msg, if(session_id, do: MapSet.put(seen, session_id), else: seen)}
+      end)
+
+    tagged
+  end
+
+  defp session_for(timestamp, summaries) do
+    Enum.find_value(summaries, fn summary ->
+      if DateTime.compare(timestamp, summary.period_start) != :lt and
+           DateTime.compare(timestamp, summary.period_end) != :gt,
+         do: summary.id
+    end)
+  end
+
+  # Highlights a session's messages and scrolls to the first one.
+  defp highlight_session(summary_id) do
+    JS.remove_class("chat-line--in-session", to: "#chat-history-panel .chat-line")
+    |> JS.add_class("chat-line--in-session",
+      to: ~s(#chat-history-panel [data-session="#{summary_id}"])
+    )
+    |> JS.remove_class("session-summary--on", to: "#journaling-summaries .session-summary")
+    |> JS.add_class("session-summary--on", to: "#session-summary-#{summary_id}")
+    |> JS.dispatch("alethea:scroll-into-view",
+      to: ~s(#chat-history-panel [data-session-first="#{summary_id}"])
+    )
+  end
+
+  defp emotion_label("joy"), do: "alegría"
+  defp emotion_label("sadness"), do: "tristeza"
+  defp emotion_label("anger"), do: "enojo"
+  defp emotion_label("fear"), do: "miedo"
+  defp emotion_label("neutral"), do: "neutral"
+  defp emotion_label(_other), do: nil
 end

@@ -41,8 +41,8 @@ defmodule AletheaWeb.PatientLive.IndexTest do
     end
   end
 
-  describe "patient card navigation (#234a)" do
-    test "the card offers the grounded consultation as the clinical-record entry", %{
+  describe "patient card navigation (patient-tabs S9)" do
+    test "the whole card opens the patient's view and has no consultation button", %{
       conn: conn,
       professional: professional
     } do
@@ -50,14 +50,56 @@ defmodule AletheaWeb.PatientLive.IndexTest do
 
       {:ok, view, html} = live(conn, ~p"/patients")
 
-      assert has_element?(
-               view,
-               ~s(a[href="/patients/#{patient.id}/consultation"]),
-               "Consulta clínica"
-             )
+      assert has_element?(view, ~s(a.patient-card[href="/dashboard/patients/#{patient.id}"]))
+      refute has_element?(view, ~s(a[href="/patients/#{patient.id}/consultation"]))
+      refute html =~ "Consulta clínica"
+    end
+  end
 
-      refute has_element?(view, ~s(a[href="/patients/#{patient.id}/clinical-search"]))
-      refute html =~ "Búsqueda clínica"
+  describe "patient directory search (patient-tabs S8, S9)" do
+    setup %{professional: professional} do
+      {:ok, kek} = Accounts.load_professional_kek(professional)
+
+      create = fn patient_alias ->
+        {:ok, patient} =
+          Accounts.create_patient(
+            %{"alias" => patient_alias, "professional_id" => professional.id},
+            kek
+          )
+
+        patient
+      end
+
+      %{ana: create.("Ana Ruiz"), bruno: create.("Bruno Paz")}
+    end
+
+    test "typing in the search box filters the cards by alias", %{
+      conn: conn,
+      ana: ana,
+      bruno: bruno
+    } do
+      {:ok, view, _html} = live(conn, ~p"/patients")
+
+      html = view |> element("#patient-search-form") |> render_change(%{"q" => "ana"})
+
+      assert has_element?(view, "#ps-patient-#{ana.id}")
+      refute has_element?(view, "#ps-patient-#{bruno.id}")
+      assert html =~ "1 de 2"
+    end
+
+    test "patients that need attention come first", %{conn: conn, bruno: bruno} do
+      {:ok, _} = bruno |> Ecto.Changeset.change(urgent_intervention: true) |> Repo.update()
+
+      {:ok, view, _html} = live(conn, ~p"/patients")
+
+      [first | _] =
+        view
+        |> render()
+        |> LazyHTML.from_fragment()
+        |> LazyHTML.query("a.patient-card[id^='ps-patient-']")
+        |> Enum.map(&(LazyHTML.attribute(&1, "id") |> List.first()))
+
+      assert first == "ps-patient-#{bruno.id}"
     end
   end
 

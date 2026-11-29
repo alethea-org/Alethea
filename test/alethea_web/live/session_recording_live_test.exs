@@ -64,9 +64,16 @@ defmodule AletheaWeb.SessionRecordingLiveTest do
   test "the dashboard links to the patient's recorded sessions", %{conn: conn, patient: patient} do
     {:ok, view, _html} = live(conn, ~p"/dashboard/patients/#{patient.id}")
 
-    assert view
-           |> element("#patient-sessions-link")
-           |> render() =~ ~s(href="/patients/#{patient.id}/sessions")
+    assert has_element?(
+             view,
+             "#patient-tab-sesiones[href='/dashboard/patients/#{patient.id}/sesiones']"
+           )
+
+    view |> element("#patient-tab-sesiones") |> render_click()
+    assert_patch(view, ~p"/dashboard/patients/#{patient.id}/sesiones")
+
+    sessions_view = find_live_child(view, "embedded-sesiones-#{patient.id}")
+    assert has_element?(sessions_view, "#session-recordings-empty")
   end
 
   test "redirects a non-treating professional", %{patient: patient} do

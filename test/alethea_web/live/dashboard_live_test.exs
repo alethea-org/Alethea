@@ -287,7 +287,7 @@ defmodule AletheaWeb.DashboardLiveTest do
     end
 
     test "saves session schedule correctly", %{conn: conn} do
-      {:ok, view, _html} = live(conn, ~p"/dashboard/patients/p1")
+      {:ok, view, _html} = live(conn, ~p"/dashboard/patients/p1/configuracion")
 
       view
       |> form("#schedule-form", %{day: "2", time: "18:00"})
@@ -370,25 +370,6 @@ defmodule AletheaWeb.DashboardLiveTest do
     end
   end
 
-  describe "Welcome message" do
-    setup do
-      Application.put_env(:alethea, :use_mock_data, true)
-      on_exit(fn -> Application.put_env(:alethea, :use_mock_data, false) end)
-      :ok
-    end
-
-    test "saves a custom welcome message", %{conn: conn} do
-      {:ok, view, _html} = live(conn, ~p"/dashboard/patients/p1")
-
-      view
-      |> form("#welcome-message-form", %{welcome_message: "¡Hola! Bienvenido a tu espacio."})
-      |> render_submit()
-
-      assert render(view) =~ "Mensaje de bienvenida actualizado."
-      assert render(view) =~ "¡Hola! Bienvenido a tu espacio."
-    end
-  end
-
   # Acceptance criteria for issue #160 — demo must look populated under
   # `use_mock_data: true` without external services.
   describe "Mock mode demo acceptance (#160)" do
@@ -420,7 +401,7 @@ defmodule AletheaWeb.DashboardLiveTest do
 
       # 1. Mock professional + linked patient — header reads "Lucca".
       assert html =~ "Lucca"
-      assert html =~ "Briefing · Lucca"
+      assert has_element?(view, "#patient-header h1", "Lucca")
 
       # 2. Weekly summary with all four metric tiles filled (no dashes).
       assert has_element?(view, "#weekly-metric-anxiety", "62%")
@@ -428,10 +409,14 @@ defmodule AletheaWeb.DashboardLiveTest do
       assert has_element?(view, "#weekly-metric-crisis", "1")
       assert has_element?(view, "#weekly-metric-sessions", "5")
 
-      # 3. At least three session-snapshot timeline entries (counted by
-      # occurrences of the CSS class in the rendered HTML).
-      timeline_count = html |> String.split("pta-timeline__item") |> length() |> Kernel.-(1)
-      assert timeline_count >= 3
+      # 3. At least three journaling session summaries, in the Journaling tab.
+      journaling_html = render_patch(view, ~p"/dashboard/patients/p1/journaling")
+
+      summary_count =
+        journaling_html |> String.split(~s|id="session-summary-|) |> length() |> Kernel.-(1)
+
+      assert summary_count >= 3
+      render_patch(view, ~p"/dashboard/patients/p1")
 
       # 4. At least three emotion-trend bars rendered (each gets a unique
       # id="emotion-row-<key>" so we count the opening `id="emotion-row-`).
@@ -441,9 +426,11 @@ defmodule AletheaWeb.DashboardLiveTest do
       # 5. Daily emotion chart renders with the 7-day aria-labelled SVG.
       assert html =~ ~s|aria-label="Gráfico de emociones últimos 7 días"|
 
-      # 6. Chat history panel populates after "Descifrar chat".
+      # 6. Chat history panel populates after "Descifrar conversación"
+      # in the Conversación tab.
       refute html =~ "CONTENIDO DESCIFRADO (MOCK)"
 
+      render_patch(view, ~p"/dashboard/patients/p1/journaling")
       view |> element("#decrypt-chat-button") |> render_click()
 
       assert render(view) =~ "CONTENIDO DESCIFRADO (MOCK)"
@@ -476,13 +463,13 @@ defmodule AletheaWeb.DashboardLiveTest do
       {:ok, written} =
         Alethea.Clinical.save_message(patient, "mensaje escrito", nil, "inbound", "spontaneous")
 
-      {:ok, view, _html} = live(conn, ~p"/dashboard/patients/#{patient.id}")
+      {:ok, view, _html} = live(conn, ~p"/dashboard/patients/#{patient.id}/journaling")
       view |> element("#decrypt-chat-button") |> render_click()
 
-      assert has_element?(view, "#decrypted_messages-#{voice.id}", "transcripción del audio")
-      assert has_element?(view, "#decrypted_messages-#{voice.id}-voice", "Nota de voz")
-      assert has_element?(view, "#decrypted_messages-#{written.id}", "mensaje escrito")
-      refute has_element?(view, "#decrypted_messages-#{written.id}-voice")
+      assert has_element?(view, "#journaling-message-#{voice.id}", "transcripción del audio")
+      assert has_element?(view, "#journaling-message-#{voice.id}-voice", "Nota de voz")
+      assert has_element?(view, "#journaling-message-#{written.id}", "mensaje escrito")
+      refute has_element?(view, "#journaling-message-#{written.id}-voice")
       assert view |> render() |> String.split("Nota de voz") |> length() == 2
     end
   end
@@ -516,7 +503,7 @@ defmodule AletheaWeb.DashboardLiveTest do
         |> SessionReminderWorker.new(scheduled_at: DateTime.add(DateTime.utc_now(), 3, :day))
         |> Oban.insert()
 
-      {:ok, view, _html} = live(conn, ~p"/dashboard/patients/#{patient.id}")
+      {:ok, view, _html} = live(conn, ~p"/dashboard/patients/#{patient.id}/configuracion")
 
       view
       |> form("#schedule-form", %{day: "2", time: "18:00"})
@@ -894,7 +881,7 @@ defmodule AletheaWeb.DashboardLiveTest do
           trigger: "manual"
         )
 
-      {:ok, view, _html} = live(conn, ~p"/dashboard/patients/#{patient.id}")
+      {:ok, view, _html} = live(conn, ~p"/dashboard/patients/#{patient.id}/conductas")
 
       assert has_element?(view, "#target-behaviors-section", "Conductas objetivo")
 
@@ -919,20 +906,27 @@ defmodule AletheaWeb.DashboardLiveTest do
       refute has_element?(view, "#target-behaviors", "Conducta exclusiva de otro paciente")
     end
 
-    test "offers target behavior creation beside clinical notes for the selected patient", %{
+    test "offers target behavior creation inside the Conductas objetivo tab", %{
       conn: conn,
       patient: patient
     } do
-      {:ok, view, _html} = live(conn, ~p"/dashboard/patients/#{patient.id}")
+      {:ok, view, _html} = live(conn, ~p"/dashboard/patients/#{patient.id}/conductas")
 
       assert has_element?(
                view,
-               "#patient-record-actions #new-target-behavior-link[href='/patients/#{patient.id}/target_behaviors/new']",
+               "#target-behaviors-section #new-target-behavior-link[href='/patients/#{patient.id}/target_behaviors/new']",
                "Nueva conducta objetivo"
              )
 
-      assert has_element?(view, "#patient-record-actions #patient-clinical-notes-link")
-      assert has_element?(view, "#patient-record-actions #patient-triggers-link")
+      assert has_element?(
+               view,
+               "#patient-tabs #patient-tab-notas[href='/dashboard/patients/#{patient.id}/notas']"
+             )
+
+      assert has_element?(
+               view,
+               "#patient-tabs #patient-tab-triggers[href='/dashboard/patients/#{patient.id}/triggers']"
+             )
     end
 
     test "resets the behavior stream when patient selection changes", %{
@@ -948,10 +942,10 @@ defmodule AletheaWeb.DashboardLiveTest do
           "Conducta visible solo en el primer paciente"
         )
 
-      {:ok, view, _html} = live(conn, ~p"/dashboard/patients/#{patient.id}")
+      {:ok, view, _html} = live(conn, ~p"/dashboard/patients/#{patient.id}/conductas")
       assert has_element?(view, "#target-behavior-#{behavior.id}")
 
-      render_patch(view, ~p"/dashboard/patients/#{other_patient.id}")
+      render_patch(view, ~p"/dashboard/patients/#{other_patient.id}/conductas")
 
       refute has_element?(view, "#target-behavior-#{behavior.id}")
 
@@ -971,7 +965,7 @@ defmodule AletheaWeb.DashboardLiveTest do
     end
 
     test "renders the explicit empty collection state", %{conn: conn} do
-      {:ok, view, _html} = live(conn, ~p"/dashboard/patients/p1")
+      {:ok, view, _html} = live(conn, ~p"/dashboard/patients/p1/conductas")
 
       assert has_element?(view, "#target-behaviors-section", "Conductas objetivo")
       assert has_element?(view, "#target-behaviors-empty")
@@ -1027,7 +1021,7 @@ defmodule AletheaWeb.DashboardLiveTest do
       conn: conn,
       patient: patient
     } do
-      {:ok, view, _html} = live(conn, ~p"/dashboard/patients/#{patient.id}")
+      {:ok, view, _html} = live(conn, ~p"/dashboard/patients/#{patient.id}/journaling")
 
       assert has_element?(view, "#tg-status-#{patient.id}", "Sin conectar")
       assert has_element?(view, "#tg-btn-#{patient.id}", "Invitar")
@@ -1045,11 +1039,29 @@ defmodule AletheaWeb.DashboardLiveTest do
           telegram_chat_id_hash: String.duplicate("a", 64)
         })
 
-      {:ok, view, _html} = live(conn, ~p"/dashboard/patients/#{patient.id}")
+      {:ok, view, _html} = live(conn, ~p"/dashboard/patients/#{patient.id}/configuracion")
 
       assert has_element?(view, "#tg-status-#{patient.id}", "Conectado")
       assert has_element?(view, "#tg-btn-#{patient.id}[disabled]", "Conectado")
       refute has_element?(view, "#tg-btn-#{patient.id}", "Regenerar")
+    end
+
+    test "Journaling shows 'Conectado' by the title and no Invitar button once bound", %{
+      conn: conn,
+      patient: patient,
+      foundation_pro: foundation_pro
+    } do
+      {:ok, _fp} =
+        FoundationPatient.create_patient(foundation_pro, %{
+          alias: patient.alias,
+          legacy_patient_id: patient.id,
+          telegram_chat_id_hash: String.duplicate("a", 64)
+        })
+
+      {:ok, view, _html} = live(conn, ~p"/dashboard/patients/#{patient.id}/journaling")
+
+      assert has_element?(view, "#journaling-head #tg-status-#{patient.id}", "Conectado")
+      refute has_element?(view, "#journaling-head-actions #tg-btn-#{patient.id}")
     end
 
     test "R6 renders an inline invite panel with deep link, code and expiry", %{
@@ -1057,7 +1069,7 @@ defmodule AletheaWeb.DashboardLiveTest do
       patient: patient,
       foundation_pro: foundation_pro
     } do
-      {:ok, view, _html} = live(conn, ~p"/dashboard/patients/#{patient.id}")
+      {:ok, view, _html} = live(conn, ~p"/dashboard/patients/#{patient.id}/journaling")
 
       view |> element("#tg-btn-#{patient.id}") |> render_click()
 
@@ -1118,7 +1130,7 @@ defmodule AletheaWeb.DashboardLiveTest do
     end
 
     test "R6 dismisses the panel without revoking the invite", %{conn: conn, patient: patient} do
-      {:ok, view, _html} = live(conn, ~p"/dashboard/patients/#{patient.id}")
+      {:ok, view, _html} = live(conn, ~p"/dashboard/patients/#{patient.id}/journaling")
 
       view |> element("#tg-btn-#{patient.id}") |> render_click()
       assert has_element?(view, "#telegram-invite-panel")
@@ -1157,7 +1169,7 @@ defmodule AletheaWeb.DashboardLiveTest do
       professional: professional
     } do
       bot_config_fixture()
-      {:ok, view, _html} = live(conn, ~p"/dashboard/patients/#{patient.id}")
+      {:ok, view, _html} = live(conn, ~p"/dashboard/patients/#{patient.id}/journaling")
 
       view |> element("#tg-btn-#{patient.id}") |> render_click()
 
@@ -1182,7 +1194,7 @@ defmodule AletheaWeb.DashboardLiveTest do
     test "shows not-connected status and renders the mock invite panel without DB writes", %{
       conn: conn
     } do
-      {:ok, view, _html} = live(conn, ~p"/dashboard/patients/p1")
+      {:ok, view, _html} = live(conn, ~p"/dashboard/patients/p1/journaling")
 
       # Mock statuses are always not-connected (non-UUID ids, no bridge)
       assert has_element?(view, "#tg-status-p1", "Sin conectar")
@@ -1203,7 +1215,7 @@ defmodule AletheaWeb.DashboardLiveTest do
     end
 
     test "renders the invite as an accessible inline disclosure and dismisses it", %{conn: conn} do
-      {:ok, view, _html} = live(conn, ~p"/dashboard/patients/p1")
+      {:ok, view, _html} = live(conn, ~p"/dashboard/patients/p1/journaling")
 
       view |> element("#tg-btn-p1") |> render_click()
 
@@ -1233,7 +1245,7 @@ defmodule AletheaWeb.DashboardLiveTest do
     end
 
     test "flashes an error instead of crashing when the time is empty", %{conn: conn} do
-      {:ok, view, _html} = live(conn, ~p"/dashboard/patients/p1")
+      {:ok, view, _html} = live(conn, ~p"/dashboard/patients/p1/configuracion")
 
       view
       |> form("#schedule-form", %{day: "2", time: ""})
@@ -1244,7 +1256,7 @@ defmodule AletheaWeb.DashboardLiveTest do
     end
 
     test "flashes an error for an out-of-range time", %{conn: conn} do
-      {:ok, view, _html} = live(conn, ~p"/dashboard/patients/p1")
+      {:ok, view, _html} = live(conn, ~p"/dashboard/patients/p1/configuracion")
 
       view
       |> form("#schedule-form", %{day: "2", time: "25:99"})
@@ -1254,42 +1266,23 @@ defmodule AletheaWeb.DashboardLiveTest do
     end
 
     test "relocates the patient in the week agenda after saving", %{conn: conn} do
-      {:ok, view, _html} = live(conn, ~p"/dashboard/patients/p1?picker=week")
+      {:ok, view, _html} = live(conn, ~p"/dashboard")
 
       # Mock p1 (Lucca) starts on Monday (day 1).
       assert has_element?(view, ".ptc-week div.ptc-day:nth-of-type(1) a.ptc-slot", "Lucca")
+
+      render_patch(view, ~p"/dashboard/patients/p1/configuracion")
 
       view
       |> form("#schedule-form", %{day: "3", time: "10:30"})
       |> render_submit()
 
+      # Mock data lives in the LiveView process, so go back to "Mi semana"
+      # within the same view to see the relocated slot.
+      render_patch(view, ~p"/dashboard")
+
       assert has_element?(view, ".ptc-week div.ptc-day:nth-of-type(3) a.ptc-slot", "Lucca")
       refute has_element?(view, ".ptc-week div.ptc-day:nth-of-type(1) a.ptc-slot", "Lucca")
-    end
-
-    test "keeps bot settings open with feedback after saving messages", %{conn: conn} do
-      {:ok, view, _html} = live(conn, ~p"/dashboard/patients/p1")
-
-      view |> element("#bot-settings-summary") |> render_click()
-
-      assert has_element?(view, "#bot-settings[open]")
-
-      view
-      |> form("#welcome-message-form", %{welcome_message: "¡Hola %{name}! Este es tu espacio."})
-      |> render_submit()
-
-      assert render(view) =~ "Mensaje de bienvenida actualizado."
-      assert has_element?(view, "#bot-settings[open]")
-
-      view
-      |> form("#crisis-message-form", %{crisis_message: "Estoy acá, no estás solo."})
-      |> render_submit()
-
-      assert render(view) =~ "Mensaje de contención actualizado."
-      assert has_element?(view, "#bot-settings[open]")
-
-      # The persisted message re-renders in the textarea.
-      assert has_element?(view, "#crisis-message-form textarea", "Estoy acá, no estás solo.")
     end
   end
 
@@ -1302,41 +1295,11 @@ defmodule AletheaWeb.DashboardLiveTest do
       %{patient: patient}
     end
 
-    test "professional timezone form persists valid IANA timezone", %{
-      conn: conn,
-      professional: professional
-    } do
-      {:ok, view, _html} = live(conn, ~p"/dashboard")
-
-      view
-      |> form("#professional-timezone-form", %{timezone: "America/Argentina/Buenos_Aires"})
-      |> render_submit()
-
-      assert render(view) =~ "Zona horaria del profesional actualizada."
-
-      assert Accounts.get_professional!(professional.id).timezone ==
-               "America/Argentina/Buenos_Aires"
-    end
-
-    test "professional timezone form rejects invalid timezone and preserves persisted value", %{
-      conn: conn,
-      professional: professional
-    } do
-      {:ok, view, _html} = live(conn, ~p"/dashboard")
-
-      view
-      |> form("#professional-timezone-form", %{timezone: "Invalid/Zone"})
-      |> render_submit()
-
-      assert render(view) =~ "Zona horaria inválida."
-      assert Accounts.get_professional!(professional.id).timezone == "Etc/UTC"
-    end
-
     test "patient timezone form persists valid IANA timezone in real mode", %{
       conn: conn,
       patient: patient
     } do
-      {:ok, view, _html} = live(conn, ~p"/dashboard/patients/#{patient.id}")
+      {:ok, view, _html} = live(conn, ~p"/dashboard/patients/#{patient.id}/configuracion")
 
       assert has_element?(view, "#patient-timezone-form")
 
@@ -1352,7 +1315,7 @@ defmodule AletheaWeb.DashboardLiveTest do
       conn: conn,
       patient: patient
     } do
-      {:ok, view, _html} = live(conn, ~p"/dashboard/patients/#{patient.id}")
+      {:ok, view, _html} = live(conn, ~p"/dashboard/patients/#{patient.id}/configuracion")
 
       view
       |> form("#patient-timezone-form", %{timezone: "Invalid/Zone"})
@@ -1377,7 +1340,7 @@ defmodule AletheaWeb.DashboardLiveTest do
 
       other_patient = legacy_patient_fixture(other_pro, %{alias: "Foreign Patient"})
 
-      {:ok, view, _html} = live(conn, ~p"/dashboard/patients/#{patient.id}")
+      {:ok, view, _html} = live(conn, ~p"/dashboard/patients/#{patient.id}/configuracion")
 
       # Maliciously attempt to pass other_patient.id in params
       view
@@ -1393,18 +1356,12 @@ defmodule AletheaWeb.DashboardLiveTest do
       assert Accounts.get_patient!(other_patient.id).timezone == "Etc/UTC"
     end
 
-    test "mock mode updates patient and professional timezone in memory without DB write", %{
+    test "mock mode updates the patient timezone in memory without DB write", %{
       conn: conn
     } do
       Application.put_env(:alethea, :use_mock_data, true)
 
-      {:ok, view, _html} = live(conn, ~p"/dashboard/patients/p1")
-
-      view
-      |> form("#professional-timezone-form", %{timezone: "America/Bogota"})
-      |> render_submit()
-
-      assert render(view) =~ "Zona horaria del profesional actualizada."
+      {:ok, view, _html} = live(conn, ~p"/dashboard/patients/p1/configuracion")
 
       view
       |> form("#patient-timezone-form", %{timezone: "America/Lima"})

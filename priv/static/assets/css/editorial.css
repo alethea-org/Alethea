@@ -3664,3 +3664,357 @@ button.phx-submit-loading::after,
 .billing-plan .button-primary { margin-top: auto; }
 .billing-footer { margin-top: var(--spacing-lg); color: var(--colors-muted); font-size: 13px; }
 .billing-footer a { text-decoration: underline; }
+
+/* =================================================================
+   Patient view — header, switcher and tab bar (patient-tabs).
+================================================================= */
+
+.ptp-head { margin-bottom: var(--spacing-md); }
+.ptp-back {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 13px;
+  color: var(--colors-muted);
+  text-decoration: none;
+  margin-bottom: var(--spacing-xs);
+}
+.ptp-back:hover { color: var(--colors-ink); }
+.ptp-head__row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--spacing-md);
+  flex-wrap: wrap;
+}
+.ptp-head__title { display: flex; align-items: center; gap: 12px; min-width: 0; flex-wrap: wrap; }
+.ptp-head__title .pt-h1 { margin: 0; }
+.ptp-tabs {
+  display: flex;
+  gap: 2px;
+  margin-top: var(--spacing-md);
+  border-bottom: 1px solid var(--colors-hairline);
+  overflow-x: auto;
+  scrollbar-width: none;
+}
+.ptp-tabs::-webkit-scrollbar { display: none; }
+.ptp-tab {
+  flex: none;
+  padding: 10px 14px;
+  font-size: 14px;
+  color: var(--colors-muted);
+  text-decoration: none;
+  border-bottom: 2px solid transparent;
+  margin-bottom: -1px;
+  white-space: nowrap;
+}
+.ptp-tab:hover { color: var(--colors-ink); }
+.ptp-tab--on { color: var(--colors-ink); font-weight: 600; border-bottom-color: var(--colors-ink); }
+.pta-chatlog--full { max-height: 70vh; min-height: 320px; }
+.ptp-view {
+  margin-top: var(--spacing-lg);
+  padding-top: var(--spacing-lg);
+  border-top: 1px solid var(--colors-hairline);
+}
+
+/* Journaling tab — header, two columns, emotion chips, tooltip. */
+.ptj-title { display: flex; align-items: center; gap: 10px; }
+.ptj-actions { display: flex; align-items: center; gap: 12px; }
+.ptj-columns {
+  display: grid;
+  grid-template-columns: minmax(0, 2fr) minmax(0, 1fr);
+  gap: var(--spacing-md);
+  align-items: start;
+}
+@media (max-width: 760px) { .ptj-columns { grid-template-columns: 1fr; } }
+.ptj-summaries .scroll-panel { max-height: 70vh; }
+.session-summary {
+  display: block;
+  width: 100%;
+  text-align: left;
+  padding: 10px 12px;
+  margin-bottom: 8px;
+  border: 1px solid var(--colors-hairline);
+  border-radius: var(--rounded-md);
+  background: var(--colors-canvas);
+  cursor: pointer;
+  font: inherit;
+  color: inherit;
+}
+.session-summary:hover { border-color: var(--colors-ink); }
+.session-summary--on { border-color: var(--colors-ink); box-shadow: 0 0 0 1px var(--colors-ink); }
+.chat-line--in-session .chat-bubble { box-shadow: 0 0 0 2px var(--colors-ink); }
+.emotion-chip {
+  display: inline-block;
+  margin-top: 3px;
+  padding: 1px 8px;
+  border-radius: 999px;
+  font-size: 11px;
+  border: 1px solid var(--colors-hairline);
+}
+.emotion-chip--joy { background: #eaf6ec; color: #23683a; border-color: #cbe8d3; }
+.emotion-chip--sadness { background: #eaf0fa; color: #2b4f86; border-color: #cddbf2; }
+.emotion-chip--anger { background: #fbecea; color: #9a2f24; border-color: #f3d0cb; }
+.emotion-chip--fear { background: #f3eefa; color: #5b3d8c; border-color: #e0d4f1; }
+.emotion-chip--neutral { background: #f2f3f5; color: #4a515c; border-color: #e1e4e8; }
+.has-tooltip { position: relative; display: inline-flex; }
+.has-tooltip::after {
+  content: attr(data-tooltip);
+  position: absolute;
+  top: calc(100% + 8px);
+  right: 0;
+  width: 280px;
+  padding: 10px 12px;
+  border-radius: var(--rounded-md);
+  background: var(--colors-ink);
+  color: #fff;
+  font-size: 12px;
+  line-height: 1.4;
+  white-space: normal;
+  opacity: 0;
+  pointer-events: none;
+  transition: opacity 120ms ease;
+  z-index: 20;
+}
+.has-tooltip:hover::after, .has-tooltip:focus-within::after { opacity: 1; }
+
+/* =================================================================
+   Patient tabs — shared panel, settings rows, compact stats.
+   One scale for every tab: 15px section/row titles, 13px body,
+   12px help text and labels; 8 / 16 / 24px rhythm.
+================================================================= */
+
+/* Per-patient pages: standalone they keep their own column; inside a
+   tab they take the tab's full width so they line up with the panel. */
+.clinical-notes-container,
+.session-recordings,
+.triggers-container { max-width: 840px; margin: 0 auto; padding: var(--spacing-lg); }
+.clinical-notes-container.is-embedded,
+.session-recordings.is-embedded,
+.triggers-container.is-embedded {
+  max-width: none;
+  margin: var(--spacing-lg) 0 0;
+  padding: var(--spacing-lg);
+  background: var(--colors-canvas);
+  border: 1px solid var(--colors-hairline);
+  border-radius: var(--rounded-lg);
+}
+/* Inside a tab the page's own headings step down to the panel scale. */
+.is-embedded .pt-h1,
+.is-embedded .pt-h2 {
+  font-size: 18px;
+  font-weight: 600;
+  line-height: 1.3;
+  letter-spacing: -0.01em;
+}
+.is-embedded h3 { font-size: 15px; font-weight: 600; }
+
+.ptx-panel {
+  background: var(--colors-canvas);
+  border: 1px solid var(--colors-hairline);
+  border-radius: var(--rounded-lg);
+  padding: var(--spacing-lg);
+}
+.ptx-panel__head {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: var(--spacing-md);
+}
+.ptx-title {
+  margin: 0;
+  font-size: 18px;
+  font-weight: 600;
+  line-height: 1.3;
+  letter-spacing: -0.01em;
+  color: var(--colors-ink);
+}
+.ptx-desc {
+  margin: 4px 0 0;
+  max-width: 62ch;
+  font-size: 13px;
+  line-height: 1.5;
+  color: var(--colors-muted);
+}
+.ptx-value {
+  margin: 0;
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 13px;
+  color: var(--colors-ink);
+}
+
+/* Compact stats: white tiles separated by hairlines. */
+.ptx-stats {
+  margin-top: var(--spacing-md);
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(120px, 1fr));
+  gap: 1px;
+  background: var(--colors-hairline);
+  border: 1px solid var(--colors-hairline);
+  border-radius: var(--rounded-md);
+  overflow: hidden;
+}
+.ptx-stats .pta-metric {
+  background: var(--colors-canvas);
+  padding: var(--spacing-sm) var(--spacing-md);
+  text-align: left;
+}
+.ptx-stats .pta-metric__label {
+  font-size: 12px;
+  font-weight: 500;
+  text-transform: none;
+  letter-spacing: 0;
+  margin-bottom: 2px;
+}
+.ptx-stats .pta-metric__value { font-size: 22px; font-weight: 600; }
+.ptx-stats .pta-metric--warn .pta-metric__label { color: var(--colors-warning, #9a6b00); }
+
+.ptx-panel > #triggers-summary-empty { margin-top: var(--spacing-sm); }
+.ptx-breakdown { margin-top: var(--spacing-md); display: flex; flex-direction: column; }
+.ptx-breakdown__row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--spacing-md);
+  flex-wrap: wrap;
+  padding: var(--spacing-sm) 0;
+  border-top: 1px solid var(--colors-hairline);
+  font-size: 13px;
+}
+.ptx-breakdown__name { display: flex; align-items: baseline; gap: 8px; }
+.ptx-breakdown__name strong { font-weight: 600; color: var(--colors-ink); }
+.ptx-breakdown__name span { color: var(--colors-muted); font-size: 12px; }
+.ptx-breakdown__counts {
+  display: flex;
+  align-items: center;
+  gap: var(--spacing-md);
+  flex-wrap: wrap;
+  color: var(--colors-muted);
+}
+.ptx-breakdown__counts strong { color: var(--colors-ink); font-weight: 600; font-variant-numeric: tabular-nums; }
+
+/* Settings rows. */
+.ptx-settings { margin-top: var(--spacing-md); }
+.ptx-row {
+  display: grid;
+  grid-template-columns: minmax(180px, 260px) minmax(0, 1fr);
+  gap: var(--spacing-lg);
+  padding: var(--spacing-lg) 0;
+  border-top: 1px solid var(--colors-hairline);
+}
+.ptx-row:last-child { padding-bottom: 0; }
+.ptx-row__title {
+  margin: 0;
+  font-size: 15px;
+  font-weight: 600;
+  line-height: 1.35;
+  color: var(--colors-ink);
+}
+.ptx-row__controls {
+  display: flex;
+  align-items: flex-end;
+  gap: var(--spacing-sm);
+  flex-wrap: wrap;
+}
+.ptx-row__controls--stack { flex-direction: column; align-items: flex-start; }
+.ptx-fields { display: flex; align-items: flex-end; gap: var(--spacing-sm); flex-wrap: wrap; }
+.ptx-field { display: flex; flex-direction: column; gap: 6px; }
+.ptx-field--grow { flex: 0 1 360px; min-width: 220px; }
+.ptx-field .field { margin: 0; }
+.ptx-label { font-size: 12px; font-weight: 500; color: var(--colors-body); }
+.ptx-inline { display: flex; align-items: center; gap: var(--spacing-sm); flex-wrap: wrap; }
+
+.ptx-input {
+  height: 38px;
+  padding: 0 var(--spacing-sm);
+  font: inherit;
+  font-size: 14px;
+  color: var(--colors-ink);
+  background: var(--colors-canvas);
+  border: 1px solid var(--colors-hairline);
+  border-radius: var(--rounded-sm);
+}
+.ptx-input:focus { outline: none; border-color: var(--colors-info-border); box-shadow: 0 0 0 3px rgba(24, 29, 38, 0.06); }
+.ptx-input--sm { width: 132px; }
+.ptx-input--md { width: 180px; }
+.ptx-input--lg { width: 100%; }
+
+.ptx-button {
+  height: 38px;
+  padding: 0 var(--spacing-md);
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  font: inherit;
+  font-size: 14px;
+  font-weight: 500;
+  color: var(--colors-on-primary);
+  background: var(--colors-primary);
+  border: 1px solid transparent;
+  border-radius: var(--rounded-sm);
+  cursor: pointer;
+  white-space: nowrap;
+}
+.ptx-button:active { background: var(--colors-primary-active); }
+.ptx-button--ghost { color: var(--colors-ink); background: var(--colors-canvas); border-color: var(--colors-hairline); }
+.ptx-button--ghost:hover { border-color: var(--colors-ink); }
+
+@media (max-width: 720px) {
+  .ptx-panel { padding: var(--spacing-md); }
+  .ptx-row { grid-template-columns: 1fr; gap: var(--spacing-sm); }
+}
+
+/* Confirmation dialog — same panel, type and buttons as the settings. */
+.ptx-dialog {
+  /* A global reset zeroes dialog margins; center it explicitly. */
+  position: fixed;
+  inset: 0;
+  margin: auto;
+  height: fit-content;
+  width: min(440px, calc(100vw - 32px));
+  padding: var(--spacing-lg);
+  border: 1px solid var(--colors-hairline);
+  border-radius: var(--rounded-lg);
+  background: var(--colors-canvas);
+  color: var(--colors-ink);
+  box-shadow: var(--shadow-modal);
+}
+.ptx-dialog::backdrop { background: rgba(24, 29, 38, 0.32); backdrop-filter: blur(2px); }
+.ptx-dialog .ptx-desc { margin-top: var(--spacing-xs); }
+.ptx-dialog__actions {
+  display: flex;
+  justify-content: flex-end;
+  gap: var(--spacing-xs);
+  margin-top: var(--spacing-lg);
+}
+
+/* My week header with no title: the bell sits alone on the right. */
+.ptd-head--bare { justify-content: flex-end; margin-bottom: var(--spacing-sm); }
+
+.ptx-textarea { height: auto; min-height: 104px; width: 100%; max-width: 560px; padding: 10px var(--spacing-sm); line-height: 1.5; resize: vertical; }
+.ptx-row__controls--stack .field { width: 100%; max-width: 560px; }
+.ptx-row__controls--stack .field { margin: 0; }
+a.ptx-button { text-decoration: none; }
+#account-plan .ptx-row__controls { align-items: center; }
+
+/* Plan y pagos — same panels and rows as Configuración. */
+.ptx-row__controls--center { align-items: center; }
+#billing .billing-plans { margin-top: var(--spacing-md); }
+.ptx-plan {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding: var(--spacing-md);
+  border: 1px solid var(--colors-hairline);
+  border-radius: var(--rounded-md);
+}
+.ptx-plan__price {
+  margin: 4px 0 0;
+  font-size: 22px;
+  font-weight: 600;
+  color: var(--colors-ink);
+  font-variant-numeric: tabular-nums;
+}
+.ptx-plan .ptx-button { margin-top: var(--spacing-sm); align-self: flex-start; }
