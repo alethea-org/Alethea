@@ -28,7 +28,7 @@ Branch: `feat/524-laya-trigger-matcher` (base `origin/main` 5705e1b). Delivery: 
 | T2 | S1, S2 | delegated | done | 6cb43f1 |
 | T3 | S3, S4, S7 | delegated | done (Jev unmeasured) | 6cb43f1 |
 | T4 | S5, S6, S7, S8 | delegated | done | fadf39f, 3c55556 |
-| T5 | S3, S4 | delegated | paused (config B killed: low memory) | a2ab349 |
+| T5 | S3, S4 | delegated | done (Laya below Jev; round 2 not shipped) | a2ab349, 522cd02 |
 
 Route evidence: Writer trigger (a) — runs in parallel with `feat/527-laya-speaker-roles`, disjoint worktree.
 Posting the result/decision on issue #524 is a publish action: draft it in `docs/`, parent asks the user before posting.
@@ -44,3 +44,9 @@ Posting the result/decision on issue #524 is a publish action: draft it in `docs
 - L7 (2026-11-27, user): "sí sí, intentemos fine tunearlo al máximo"
 - L8 (T5): hard validation set `services/laya_sidecar/data/trigger_val_hard.json` (121 cases / 183 pairs, 4 val-only topics), disjoint from eval and training (extended `check_no_overlap` + tests). Selection metric on hard val chooses configs and threshold (`eval_trigger.py --hard-val --hard-val-only`, never reads the eval set). Round-1 checkpoint on hard val: selection 0.719 at 0.65 (near-miss 0.62). Config A (round-2 data: +slang positives, hard near misses, 8 training-only topics, reported-speech/past negatives, 4,183 pairs; soft-ce, 3 epochs, default LR, no val split; 34 min): hard-val selection 0.818 at 0.95, P 0.80 / R 0.72, near-miss 0.89, ECE 0.196 — better but overconfident.
 - L9 (T5): committed hard val + round-2 data/tooling as a2ab349. Config B (round-2 data + prompt "Condición indicada por el profesional: {condition}. ¿El paciente cuenta que esto le pasa a él mismo, ahora o recientemente?") was killed by Claude Code during epoch 1 because the system ran critically low on memory; not restarted (needs the coordinator/user to allow it). Eval runs used in round 2: 0 of 3. T5 paused.
+- L10 (2026-11-29, user): "sí seguí el entrenamiento"
+- L11 (T5): config B rerun (round-2 data + self/current prompt, 18 min): hard-val selection 0.826 at 0.35, P 0.71 / R 0.77, near-miss 0.85, multi 0.94, ECE 0.172 — small gain over A and a saner threshold; prompt B kept. Config C = B + label smoothing 0.1 running.
+- L12 (T5): config C (B + label smoothing 0.1, 25 min): hard-val selection 0.835 at 0.90, P 0.84 / R 0.72, near-miss 0.94, clear 0.66, ECE 0.115 — best so far; smoothing kept. Config D = C + encoder LR 5e-5 (laya-train default 2.5e-5) running.
+- L13 (T5): config D (C + encoder LR 5e-5, 22 min): hard-val selection 0.835 at 0.90 (tie, no gain), P 0.74 / R 0.79, ECE 0.159, val-only 0.67 — LR change rejected (1st non-improving config). Config E = C + 5 epochs running.
+- L14 (2026-11-29, user): "dale" (answer to: stop E and measure the best of C/D against Jev). Config E (C + 5 epochs) stopped during epoch 1 (machine overheating), not restarted. C vs D tie on hard-val selection 0.835; tie-break = hard-val F1 (same order as `choose_threshold_on_hard_val`: selection, then F1): C 0.773 > D 0.762 → C. Eval-set run 1 of 3 on C at its hard-val threshold 0.90.
+- L15 (T5): eval run 1 of 3 (only one used) on C at 0.90: selection 0.861, P 0.860, R 0.801, ECE 0.060, held-out selection 0.68, near miss 0.93, p50 27 ms MPS. Jev 0.971 / 0.942 / 0.993 at 0.55 — Laya does not reach Jev. Jev stays default; round-1 checkpoint and 0.55 stay for the opt-in Laya provider (round 2 loses recall and held-out transfer), so runtime.exs and fixtures unchanged. Results in docs/laya/524-results.md. Next lever (not done, needs the key): Jev-teacher distillation.
