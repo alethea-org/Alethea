@@ -77,7 +77,10 @@ defmodule AletheaWeb.TargetBehaviorLive.ReviewTest do
       insert_proposal!(professional, patient, target_behavior, dek, t3, "Patron sugerido")
 
       {:ok, view, html} =
-        live(conn, ~p"/patients/#{patient.id}/target_behaviors/#{target_behavior.id}/review")
+        live(
+          conn,
+          ~p"/patients/#{patient.id}/target_behaviors/#{target_behavior.id}/review?paso=evidencias"
+        )
 
       assert html =~ "Cita textual del profesional"
       assert html =~ "Observacion directa"
@@ -91,6 +94,7 @@ defmodule AletheaWeb.TargetBehaviorLive.ReviewTest do
       assert evidence_pos < observation_pos
       assert observation_pos < proposal_pos
 
+      go_to_step(view, patient, target_behavior, "analisis")
       assert has_element?(view, "#functional-analysis-form")
 
       # Non-transcript evidence never renders a speaker badge or time marker (R2/R3).
@@ -110,7 +114,7 @@ defmodule AletheaWeb.TargetBehaviorLive.ReviewTest do
       assert {:error, {:live_redirect, %{to: "/patients"}}} =
                live(
                  other_conn,
-                 ~p"/patients/#{patient.id}/target_behaviors/#{target_behavior.id}/review"
+                 ~p"/patients/#{patient.id}/target_behaviors/#{target_behavior.id}/review?paso=evidencias"
                )
     end
   end
@@ -132,7 +136,10 @@ defmodule AletheaWeb.TargetBehaviorLive.ReviewTest do
       )
 
       assert {:error, {:live_redirect, %{to: "/patients", flash: flash}}} =
-               live(conn, ~p"/patients/#{patient_a.id}/target_behaviors/#{target_b.id}/review")
+               live(
+                 conn,
+                 ~p"/patients/#{patient_a.id}/target_behaviors/#{target_b.id}/review?paso=evidencias"
+               )
 
       assert flash["error"] =~ "conducta objetivo"
       refute inspect(flash) =~ "Observacion privada del paciente B"
@@ -151,7 +158,10 @@ defmodule AletheaWeb.TargetBehaviorLive.ReviewTest do
     test "an AI generation failure because the target behavior was deleted redirects with a flash",
          %{conn: conn, patient: patient, target_behavior: target_behavior} do
       {:ok, view, _html} =
-        live(conn, ~p"/patients/#{patient.id}/target_behaviors/#{target_behavior.id}/review")
+        live(
+          conn,
+          ~p"/patients/#{patient.id}/target_behaviors/#{target_behavior.id}/review?paso=evidencias"
+        )
 
       send(view.pid, {:ai_proposals_failed, :target_behavior_deleted})
 
@@ -163,11 +173,16 @@ defmodule AletheaWeb.TargetBehaviorLive.ReviewTest do
     test "any other AI generation failure keeps the page and shows the generic flash",
          %{conn: conn, patient: patient, target_behavior: target_behavior} do
       {:ok, view, _html} =
-        live(conn, ~p"/patients/#{patient.id}/target_behaviors/#{target_behavior.id}/review")
+        live(
+          conn,
+          ~p"/patients/#{patient.id}/target_behaviors/#{target_behavior.id}/review?paso=evidencias"
+        )
 
       send(view.pid, {:ai_proposals_failed, :timeout})
 
       assert render(view) =~ "La generación de patrones de IA falló."
+      assert has_element?(view, "#suggested-evidence-panel")
+      go_to_step(view, patient, target_behavior, "analisis")
       assert has_element?(view, "#functional-analysis-form")
     end
 
@@ -190,7 +205,10 @@ defmodule AletheaWeb.TargetBehaviorLive.ReviewTest do
       )
 
       {:ok, view, html} =
-        live(conn, ~p"/patients/#{patient.id}/target_behaviors/#{target_behavior.id}/review")
+        live(
+          conn,
+          ~p"/patients/#{patient.id}/target_behaviors/#{target_behavior.id}/review?paso=evidencias"
+        )
 
       assert html =~ "Observacion que ya no existe"
 
@@ -205,7 +223,10 @@ defmodule AletheaWeb.TargetBehaviorLive.ReviewTest do
     test "a timeline refresh after losing authorization over the patient redirects with a flash",
          %{conn: conn, patient: patient, target_behavior: target_behavior} do
       {:ok, view, _html} =
-        live(conn, ~p"/patients/#{patient.id}/target_behaviors/#{target_behavior.id}/review")
+        live(
+          conn,
+          ~p"/patients/#{patient.id}/target_behaviors/#{target_behavior.id}/review?paso=evidencias"
+        )
 
       Repo.delete!(patient)
       send(view.pid, {:ai_proposals_ready, target_behavior.id})
@@ -239,11 +260,14 @@ defmodule AletheaWeb.TargetBehaviorLive.ReviewTest do
       )
 
       {:ok, _view, html} =
-        live(conn, ~p"/patients/#{patient.id}/target_behaviors/#{target_behavior.id}/review")
+        live(
+          conn,
+          ~p"/patients/#{patient.id}/target_behaviors/#{target_behavior.id}/review?paso=evidencias"
+        )
 
       assert html =~ "Excerpt exacto capturado al citar"
       assert html =~ "Nota clínica"
-      assert html =~ "Evidencia citada"
+      assert html =~ "Evidencia de este análisis"
     end
 
     test "a deleted source still renders the excerpt with an unavailable source reference", %{
@@ -266,7 +290,10 @@ defmodule AletheaWeb.TargetBehaviorLive.ReviewTest do
       )
 
       {:ok, _view, html} =
-        live(conn, ~p"/patients/#{patient.id}/target_behaviors/#{target_behavior.id}/review")
+        live(
+          conn,
+          ~p"/patients/#{patient.id}/target_behaviors/#{target_behavior.id}/review?paso=evidencias"
+        )
 
       assert html =~ "Excerpt que sobrevive al origen"
       assert html =~ "Fuente no disponible"
@@ -292,7 +319,10 @@ defmodule AletheaWeb.TargetBehaviorLive.ReviewTest do
       )
 
       {:ok, view, html} =
-        live(conn, ~p"/patients/#{patient.id}/target_behaviors/#{target_behavior.id}/review")
+        live(
+          conn,
+          ~p"/patients/#{patient.id}/target_behaviors/#{target_behavior.id}/review?paso=evidencias"
+        )
 
       assert html =~ "Observacion sin cita"
       assert has_element?(view, ".review-item--observation .badge--uncited")
@@ -304,7 +334,10 @@ defmodule AletheaWeb.TargetBehaviorLive.ReviewTest do
       target_behavior: target_behavior
     } do
       {:ok, view, _html} =
-        live(conn, ~p"/patients/#{patient.id}/target_behaviors/#{target_behavior.id}/review")
+        live(
+          conn,
+          ~p"/patients/#{patient.id}/target_behaviors/#{target_behavior.id}/review?paso=evidencias"
+        )
 
       view |> element("#toggle-observation-form") |> render_click()
 
@@ -325,7 +358,10 @@ defmodule AletheaWeb.TargetBehaviorLive.ReviewTest do
       target_behavior: target_behavior
     } do
       {:ok, view, _html} =
-        live(conn, ~p"/patients/#{patient.id}/target_behaviors/#{target_behavior.id}/review")
+        live(
+          conn,
+          ~p"/patients/#{patient.id}/target_behaviors/#{target_behavior.id}/review?paso=evidencias"
+        )
 
       refute has_element?(view, ".review-item--proposal")
     end
@@ -350,7 +386,10 @@ defmodule AletheaWeb.TargetBehaviorLive.ReviewTest do
       )
 
       {:ok, view, _html} =
-        live(conn, ~p"/patients/#{patient.id}/target_behaviors/#{target_behavior.id}/review")
+        live(
+          conn,
+          ~p"/patients/#{patient.id}/target_behaviors/#{target_behavior.id}/review?paso=evidencias"
+        )
 
       html =
         view
@@ -380,10 +419,10 @@ defmodule AletheaWeb.TargetBehaviorLive.ReviewTest do
       )
 
       {:ok, view, _html} =
-        live(conn, ~p"/patients/#{patient.id}/target_behaviors/#{target_behavior.id}/review")
-
-      refute has_element?(view, "#proposal-inbox")
-      view |> element("#input-tab-proposals") |> render_click()
+        live(
+          conn,
+          ~p"/patients/#{patient.id}/target_behaviors/#{target_behavior.id}/review?paso=evidencias"
+        )
 
       assert has_element?(view, "#proposal-inbox", "provisionales")
       assert has_element?(view, "#proposal-inbox", "E/O/R/C")
@@ -414,7 +453,10 @@ defmodule AletheaWeb.TargetBehaviorLive.ReviewTest do
         )
 
       {:ok, view, _html} =
-        live(conn, ~p"/patients/#{patient.id}/target_behaviors/#{target_behavior.id}/review")
+        live(
+          conn,
+          ~p"/patients/#{patient.id}/target_behaviors/#{target_behavior.id}/review?paso=evidencias"
+        )
 
       assert has_element?(
                view,
@@ -474,7 +516,10 @@ defmodule AletheaWeb.TargetBehaviorLive.ReviewTest do
         )
 
       {:ok, view, _html} =
-        live(conn, ~p"/patients/#{patient.id}/target_behaviors/#{target_behavior.id}/review")
+        live(
+          conn,
+          ~p"/patients/#{patient.id}/target_behaviors/#{target_behavior.id}/review?paso=evidencias"
+        )
 
       view
       |> element("button[phx-click='accept_proposal'][phx-value-id='#{proposal.id}']")
@@ -490,6 +535,17 @@ defmodule AletheaWeb.TargetBehaviorLive.ReviewTest do
                view,
                "button[phx-click='accept_proposal'][phx-value-id='#{proposal.id}']"
              )
+
+      go_to_step(view, patient, target_behavior, "analisis")
+
+      # The accepted proposal is listed, read-only, under the analysis.
+      assert has_element?(
+               view,
+               "#analysis-proposal-items #timeline-#{proposal.id}",
+               "Patron a aceptar"
+             )
+
+      refute has_element?(view, "#analysis-proposal-items button")
 
       assert has_element?(
                view,
@@ -538,7 +594,10 @@ defmodule AletheaWeb.TargetBehaviorLive.ReviewTest do
         )
 
       {:ok, view, _html} =
-        live(conn, ~p"/patients/#{patient.id}/target_behaviors/#{target_behavior.id}/review")
+        live(
+          conn,
+          ~p"/patients/#{patient.id}/target_behaviors/#{target_behavior.id}/review?paso=evidencias"
+        )
 
       view
       |> element("button[phx-click='accept_proposal'][phx-value-id='#{proposal.id}']")
@@ -558,6 +617,7 @@ defmodule AletheaWeb.TargetBehaviorLive.ReviewTest do
                )
 
       assert content.previous_notes == legacy_body
+      go_to_step(view, patient, target_behavior, "analisis")
       assert has_element?(view, "#previous-notes", "Primera línea")
       assert Repo.aggregate(ClinicalNote, :count) == 0
     end
@@ -581,7 +641,10 @@ defmodule AletheaWeb.TargetBehaviorLive.ReviewTest do
         )
 
       {:ok, view, _html} =
-        live(conn, ~p"/patients/#{patient.id}/target_behaviors/#{target_behavior.id}/review")
+        live(
+          conn,
+          ~p"/patients/#{patient.id}/target_behaviors/#{target_behavior.id}/review?paso=evidencias"
+        )
 
       view
       |> element("button[phx-click='start_edit_proposal'][phx-value-id='#{proposal.id}']")
@@ -630,7 +693,10 @@ defmodule AletheaWeb.TargetBehaviorLive.ReviewTest do
         )
 
       {:ok, view, _html} =
-        live(conn, ~p"/patients/#{patient.id}/target_behaviors/#{target_behavior.id}/review")
+        live(
+          conn,
+          ~p"/patients/#{patient.id}/target_behaviors/#{target_behavior.id}/review?paso=evidencias"
+        )
 
       html =
         view
@@ -647,106 +713,37 @@ defmodule AletheaWeb.TargetBehaviorLive.ReviewTest do
   end
 
   describe "responsive clinical workbench" do
-    test "renders compact metadata, two stable panels, and tab controls with counts", %{
-      conn: conn,
-      patient: patient,
-      target_behavior: target_behavior
-    } do
+    test "renders the step tabs, the evidence search column and the collected-evidence aside with counts",
+         %{
+           conn: conn,
+           patient: patient,
+           target_behavior: target_behavior
+         } do
       {:ok, view, _html} =
-        live(conn, ~p"/patients/#{patient.id}/target_behaviors/#{target_behavior.id}/review")
-
-      assert has_element?(view, "#clinical-workbench")
-      assert has_element?(view, "#workbench-inputs-panel")
-      assert has_element?(view, "#workbench-editor-panel")
-      assert has_element?(view, "#review-stat-strip.review-metadata-strip")
+        live(
+          conn,
+          ~p"/patients/#{patient.id}/target_behaviors/#{target_behavior.id}/review?paso=evidencias"
+        )
 
       assert has_element?(
                view,
-               "#input-tab-evidence[aria-selected='true'][aria-controls='review-timeline'][tabindex='0']",
-               "Evidencia citada 0"
+               "#analysis-step-evidencias[aria-current='step']",
+               "Evidencias · 0"
              )
 
-      assert has_element?(
-               view,
-               "#input-tab-observations[aria-controls='review-timeline'][tabindex='-1']",
-               "Observaciones 0"
-             )
-
-      assert has_element?(
-               view,
-               "#input-tab-proposals[aria-controls='review-timeline'][tabindex='-1']",
-               "Propuestas IA 0"
-             )
-
-      assert has_element?(
-               view,
-               "#review-timeline.review-timeline--evidence[role='tabpanel'][aria-labelledby='input-tab-evidence']"
-             )
+      assert has_element?(view, "#analysis-step-analisis", "Análisis funcional")
+      refute has_element?(view, "#analysis-step-analisis[aria-current]")
+      assert has_element?(view, "#clinical-workbench #workbench-inputs-panel")
+      assert has_element?(view, "#clinical-workbench #evidence-collection-panel")
+      assert has_element?(view, "#evidence-counts", "0 citas")
+      assert has_element?(view, "#evidence-counts", "0 observaciones")
+      assert has_element?(view, "#evidence-counts", "0 propuestas IA")
+      assert has_element?(view, "#review-timeline")
+      assert has_element?(view, "#observation-timeline")
+      assert has_element?(view, "#proposal-timeline")
     end
 
-    test "ArrowLeft and ArrowRight move tab selection with wraparound", %{
-      conn: conn,
-      patient: patient,
-      target_behavior: target_behavior
-    } do
-      {:ok, view, _html} =
-        live(conn, ~p"/patients/#{patient.id}/target_behaviors/#{target_behavior.id}/review")
-
-      view
-      |> element("#input-tab-evidence")
-      |> render_keydown(%{"key" => "ArrowRight"})
-
-      assert has_element?(
-               view,
-               "#input-tab-observations[aria-selected='true'][tabindex='0']"
-             )
-
-      assert has_element?(
-               view,
-               "#review-timeline[aria-labelledby='input-tab-observations']"
-             )
-
-      view
-      |> element("#input-tab-observations")
-      |> render_keydown(%{"key" => "ArrowLeft"})
-
-      assert has_element?(view, "#input-tab-evidence[aria-selected='true'][tabindex='0']")
-
-      view
-      |> element("#input-tab-evidence")
-      |> render_keydown(%{"key" => "ArrowLeft"})
-
-      assert has_element?(view, "#input-tab-proposals[aria-selected='true'][tabindex='0']")
-
-      view
-      |> element("#input-tab-proposals")
-      |> render_keydown(%{"key" => "ArrowRight"})
-
-      assert has_element?(view, "#input-tab-evidence[aria-selected='true'][tabindex='0']")
-    end
-
-    test "ArrowLeft and ArrowRight emit focus instructions for the newly selected tab", %{
-      conn: conn,
-      patient: patient,
-      target_behavior: target_behavior
-    } do
-      {:ok, view, _html} =
-        live(conn, ~p"/patients/#{patient.id}/target_behaviors/#{target_behavior.id}/review")
-
-      view
-      |> element("#input-tab-evidence")
-      |> render_keydown(%{"key" => "ArrowRight"})
-
-      assert_push_event(view, "focus_input_tab", %{id: "input-tab-observations"})
-
-      view
-      |> element("#input-tab-observations")
-      |> render_keydown(%{"key" => "ArrowLeft"})
-
-      assert_push_event(view, "focus_input_tab", %{id: "input-tab-evidence"})
-    end
-
-    test "switching tabs changes stream-safe parent state without removing timeline entries", %{
+    test "switching steps re-streams the timeline entries into the step being shown", %{
       conn: conn,
       professional: professional,
       patient: patient,
@@ -765,16 +762,30 @@ defmodule AletheaWeb.TargetBehaviorLive.ReviewTest do
         )
 
       {:ok, view, _html} =
-        live(conn, ~p"/patients/#{patient.id}/target_behaviors/#{target_behavior.id}/review")
-
-      view |> element("#input-tab-observations") |> render_click()
-
-      assert has_element?(view, "#input-tab-observations[aria-selected='true']")
-      assert has_element?(view, "#review-timeline.review-timeline--observations")
+        live(
+          conn,
+          ~p"/patients/#{patient.id}/target_behaviors/#{target_behavior.id}/review?paso=evidencias"
+        )
 
       assert has_element?(
                view,
-               "#timeline-#{observation.id}",
+               "#observation-timeline #timeline-#{observation.id}",
+               "Observación conservada en el stream"
+             )
+
+      view |> element("#continue-to-analysis") |> render_click()
+
+      assert has_element?(
+               view,
+               "#analysis-observation-items #timeline-#{observation.id}",
+               "Observación conservada en el stream"
+             )
+
+      view |> element("#search-more-evidence") |> render_click()
+
+      assert has_element?(
+               view,
+               "#observation-timeline #timeline-#{observation.id}",
                "Observación conservada en el stream"
              )
     end
@@ -785,7 +796,10 @@ defmodule AletheaWeb.TargetBehaviorLive.ReviewTest do
       target_behavior: target_behavior
     } do
       {:ok, view, _html} =
-        live(conn, ~p"/patients/#{patient.id}/target_behaviors/#{target_behavior.id}/review")
+        live(
+          conn,
+          ~p"/patients/#{patient.id}/target_behaviors/#{target_behavior.id}/review?paso=evidencias"
+        )
 
       assert has_element?(
                view,
@@ -821,7 +835,10 @@ defmodule AletheaWeb.TargetBehaviorLive.ReviewTest do
       target_behavior: target_behavior
     } do
       {:ok, view, _html} =
-        live(conn, ~p"/patients/#{patient.id}/target_behaviors/#{target_behavior.id}/review")
+        live(
+          conn,
+          ~p"/patients/#{patient.id}/target_behaviors/#{target_behavior.id}/review?paso=analisis"
+        )
 
       for id <- [
             "antecedents-distal",
@@ -847,7 +864,10 @@ defmodule AletheaWeb.TargetBehaviorLive.ReviewTest do
       target_behavior: target_behavior
     } do
       {:ok, view, _html} =
-        live(conn, ~p"/patients/#{patient.id}/target_behaviors/#{target_behavior.id}/review")
+        live(
+          conn,
+          ~p"/patients/#{patient.id}/target_behaviors/#{target_behavior.id}/review?paso=analisis"
+        )
 
       refute has_element?(view, "#previous-notes")
       assert has_element?(view, "input[name='functional_analysis[previous_notes]'][value='']")
@@ -870,7 +890,10 @@ defmodule AletheaWeb.TargetBehaviorLive.ReviewTest do
                )
 
       {:ok, view, html} =
-        live(conn, ~p"/patients/#{patient.id}/target_behaviors/#{target_behavior.id}/review")
+        live(
+          conn,
+          ~p"/patients/#{patient.id}/target_behaviors/#{target_behavior.id}/review?paso=analisis"
+        )
 
       assert has_element?(view, "#previous-notes")
       assert has_element?(view, "#previous-notes .previous-notes__content")
@@ -902,7 +925,10 @@ defmodule AletheaWeb.TargetBehaviorLive.ReviewTest do
                )
 
       {:ok, view, _html} =
-        live(conn, ~p"/patients/#{patient.id}/target_behaviors/#{target_behavior.id}/review")
+        live(
+          conn,
+          ~p"/patients/#{patient.id}/target_behaviors/#{target_behavior.id}/review?paso=analisis"
+        )
 
       assert has_element?(view, "#previous-notes", "Legado estructurado")
       assert has_element?(view, "#functional-analysis-antecedents-immediate", "Pedido inesperado")
@@ -927,7 +953,10 @@ defmodule AletheaWeb.TargetBehaviorLive.ReviewTest do
       assert content.previous_notes == previous_notes
 
       {:ok, remounted_view, _html} =
-        live(conn, ~p"/patients/#{patient.id}/target_behaviors/#{target_behavior.id}/review")
+        live(
+          conn,
+          ~p"/patients/#{patient.id}/target_behaviors/#{target_behavior.id}/review?paso=analisis"
+        )
 
       assert has_element?(remounted_view, "#previous-notes", "Legado estructurado")
     end
@@ -939,7 +968,10 @@ defmodule AletheaWeb.TargetBehaviorLive.ReviewTest do
       target_behavior: target_behavior
     } do
       {:ok, view, _html} =
-        live(conn, ~p"/patients/#{patient.id}/target_behaviors/#{target_behavior.id}/review")
+        live(
+          conn,
+          ~p"/patients/#{patient.id}/target_behaviors/#{target_behavior.id}/review?paso=analisis"
+        )
 
       params = %{
         antecedents_distal: "Cambio de rutina",
@@ -976,7 +1008,10 @@ defmodule AletheaWeb.TargetBehaviorLive.ReviewTest do
       assert content.consequences_long_term == "Refuerzo de evitación"
 
       {:ok, restored_view, _html} =
-        live(conn, ~p"/patients/#{patient.id}/target_behaviors/#{target_behavior.id}/review")
+        live(
+          conn,
+          ~p"/patients/#{patient.id}/target_behaviors/#{target_behavior.id}/review?paso=analisis"
+        )
 
       assert has_element?(
                restored_view,
@@ -999,12 +1034,15 @@ defmodule AletheaWeb.TargetBehaviorLive.ReviewTest do
       target_behavior: target_behavior
     } do
       {:ok, view, _html} =
-        live(conn, ~p"/patients/#{patient.id}/target_behaviors/#{target_behavior.id}/review")
+        live(
+          conn,
+          ~p"/patients/#{patient.id}/target_behaviors/#{target_behavior.id}/review?paso=analisis"
+        )
 
       assert has_element?(
                view,
-               "#generate-functional-analysis-draft.button-primary[disabled]",
-               "✨ Generar borrador E-O-R-C con IA"
+               "#generate-functional-analysis-draft[disabled]",
+               "Generar borrador E-O-R-C con IA"
              )
 
       render_click(view, "generate_functional_analysis_draft")
@@ -1068,7 +1106,10 @@ defmodule AletheaWeb.TargetBehaviorLive.ReviewTest do
       end)
 
       {:ok, view, _html} =
-        live(conn, ~p"/patients/#{patient.id}/target_behaviors/#{target_behavior.id}/review")
+        live(
+          conn,
+          ~p"/patients/#{patient.id}/target_behaviors/#{target_behavior.id}/review?paso=analisis"
+        )
 
       view
       |> form("#functional-analysis-form",
@@ -1174,7 +1215,10 @@ defmodule AletheaWeb.TargetBehaviorLive.ReviewTest do
       end)
 
       {:ok, view, _html} =
-        live(conn, ~p"/patients/#{patient.id}/target_behaviors/#{target_behavior.id}/review")
+        live(
+          conn,
+          ~p"/patients/#{patient.id}/target_behaviors/#{target_behavior.id}/review?paso=analisis"
+        )
 
       view
       |> form("#functional-analysis-form",
@@ -1225,7 +1269,10 @@ defmodule AletheaWeb.TargetBehaviorLive.ReviewTest do
       end)
 
       {:ok, view, _html} =
-        live(conn, ~p"/patients/#{patient.id}/target_behaviors/#{target_behavior.id}/review")
+        live(
+          conn,
+          ~p"/patients/#{patient.id}/target_behaviors/#{target_behavior.id}/review?paso=analisis"
+        )
 
       view
       |> form("#functional-analysis-form",
@@ -1285,7 +1332,10 @@ defmodule AletheaWeb.TargetBehaviorLive.ReviewTest do
       end)
 
       {:ok, view, _html} =
-        live(conn, ~p"/patients/#{patient.id}/target_behaviors/#{target_behavior.id}/review")
+        live(
+          conn,
+          ~p"/patients/#{patient.id}/target_behaviors/#{target_behavior.id}/review?paso=analisis"
+        )
 
       view |> element("#generate-functional-analysis-draft") |> render_click()
       assert_receive {:draft_chain_waiting, chain_pid}
@@ -1373,7 +1423,10 @@ defmodule AletheaWeb.TargetBehaviorLive.ReviewTest do
       end)
 
       {:ok, view, _html} =
-        live(conn, ~p"/patients/#{patient.id}/target_behaviors/#{target_behavior.id}/review")
+        live(
+          conn,
+          ~p"/patients/#{patient.id}/target_behaviors/#{target_behavior.id}/review?paso=analisis"
+        )
 
       view |> element("#generate-functional-analysis-draft") |> render_click()
       render_async(view, 5_000)
@@ -1451,7 +1504,10 @@ defmodule AletheaWeb.TargetBehaviorLive.ReviewTest do
       end)
 
       {:ok, view, _html} =
-        live(conn, ~p"/patients/#{patient.id}/target_behaviors/#{target_behavior.id}/review")
+        live(
+          conn,
+          ~p"/patients/#{patient.id}/target_behaviors/#{target_behavior.id}/review?paso=analisis"
+        )
 
       view |> element("#generate-functional-analysis-draft") |> render_click()
       render_async(view, 5_000)
@@ -1521,7 +1577,10 @@ defmodule AletheaWeb.TargetBehaviorLive.ReviewTest do
       end)
 
       {:ok, view, _html} =
-        live(conn, ~p"/patients/#{patient.id}/target_behaviors/#{target_behavior.id}/review")
+        live(
+          conn,
+          ~p"/patients/#{patient.id}/target_behaviors/#{target_behavior.id}/review?paso=analisis"
+        )
 
       assert has_element?(view, "#draft-status-label", "Guardado")
 
@@ -1600,7 +1659,10 @@ defmodule AletheaWeb.TargetBehaviorLive.ReviewTest do
       end)
 
       {:ok, view, _html} =
-        live(conn, ~p"/patients/#{patient.id}/target_behaviors/#{target_behavior.id}/review")
+        live(
+          conn,
+          ~p"/patients/#{patient.id}/target_behaviors/#{target_behavior.id}/review?paso=analisis"
+        )
 
       view |> element("#generate-functional-analysis-draft") |> render_click()
       render_async(view, 5_000)
@@ -1660,7 +1722,10 @@ defmodule AletheaWeb.TargetBehaviorLive.ReviewTest do
       end)
 
       {:ok, view, _html} =
-        live(conn, ~p"/patients/#{patient.id}/target_behaviors/#{target_behavior.id}/review")
+        live(
+          conn,
+          ~p"/patients/#{patient.id}/target_behaviors/#{target_behavior.id}/review?paso=analisis"
+        )
 
       view |> element("#generate-functional-analysis-draft") |> render_click()
       render_async(view, 5_000)
@@ -1731,7 +1796,10 @@ defmodule AletheaWeb.TargetBehaviorLive.ReviewTest do
       end)
 
       {:ok, view, _html} =
-        live(conn, ~p"/patients/#{patient.id}/target_behaviors/#{target_behavior.id}/review")
+        live(
+          conn,
+          ~p"/patients/#{patient.id}/target_behaviors/#{target_behavior.id}/review?paso=analisis"
+        )
 
       view |> element("#generate-functional-analysis-draft") |> render_click()
       assert_receive {:chain_running, chain_pid}
@@ -1785,7 +1853,10 @@ defmodule AletheaWeb.TargetBehaviorLive.ReviewTest do
       end)
 
       {:ok, view, _html} =
-        live(conn, ~p"/patients/#{patient.id}/target_behaviors/#{target_behavior.id}/review")
+        live(
+          conn,
+          ~p"/patients/#{patient.id}/target_behaviors/#{target_behavior.id}/review?paso=analisis"
+        )
 
       view |> element("#generate-functional-analysis-draft") |> render_click()
       render_async(view, 5_000)
@@ -1843,7 +1914,10 @@ defmodule AletheaWeb.TargetBehaviorLive.ReviewTest do
       end)
 
       {:ok, view, _html} =
-        live(conn, ~p"/patients/#{patient.id}/target_behaviors/#{target_behavior.id}/review")
+        live(
+          conn,
+          ~p"/patients/#{patient.id}/target_behaviors/#{target_behavior.id}/review?paso=analisis"
+        )
 
       view |> element("#generate-functional-analysis-draft") |> render_click()
       render_async(view, 5_000)
@@ -1936,7 +2010,10 @@ defmodule AletheaWeb.TargetBehaviorLive.ReviewTest do
       end)
 
       {:ok, view, _html} =
-        live(conn, ~p"/patients/#{patient.id}/target_behaviors/#{target_behavior.id}/review")
+        live(
+          conn,
+          ~p"/patients/#{patient.id}/target_behaviors/#{target_behavior.id}/review?paso=analisis"
+        )
 
       view |> element("#generate-functional-analysis-draft") |> render_click()
       assert_receive {:chain_running, chain_pid}
@@ -2012,7 +2089,10 @@ defmodule AletheaWeb.TargetBehaviorLive.ReviewTest do
       end)
 
       {:ok, view, _html} =
-        live(conn, ~p"/patients/#{patient.id}/target_behaviors/#{target_behavior.id}/review")
+        live(
+          conn,
+          ~p"/patients/#{patient.id}/target_behaviors/#{target_behavior.id}/review?paso=analisis"
+        )
 
       view |> element("#generate-functional-analysis-draft") |> render_click()
       render_async(view, 5_000)
@@ -2079,7 +2159,10 @@ defmodule AletheaWeb.TargetBehaviorLive.ReviewTest do
       end)
 
       {:ok, view, _html} =
-        live(conn, ~p"/patients/#{patient.id}/target_behaviors/#{target_behavior.id}/review")
+        live(
+          conn,
+          ~p"/patients/#{patient.id}/target_behaviors/#{target_behavior.id}/review?paso=analisis"
+        )
 
       # Clinician types before generating proposal
       view
@@ -2165,7 +2248,10 @@ defmodule AletheaWeb.TargetBehaviorLive.ReviewTest do
       end)
 
       {:ok, view, _html} =
-        live(conn, ~p"/patients/#{patient.id}/target_behaviors/#{target_behavior.id}/review")
+        live(
+          conn,
+          ~p"/patients/#{patient.id}/target_behaviors/#{target_behavior.id}/review?paso=analisis"
+        )
 
       view |> element("#generate-functional-analysis-draft") |> render_click()
       render_async(view, 5_000)
@@ -2225,7 +2311,10 @@ defmodule AletheaWeb.TargetBehaviorLive.ReviewTest do
       end)
 
       {:ok, view, _html} =
-        live(conn, ~p"/patients/#{patient.id}/target_behaviors/#{target_behavior.id}/review")
+        live(
+          conn,
+          ~p"/patients/#{patient.id}/target_behaviors/#{target_behavior.id}/review?paso=analisis"
+        )
 
       view |> element("#generate-functional-analysis-draft") |> render_click()
       render_async(view, 5_000)
@@ -2270,7 +2359,10 @@ defmodule AletheaWeb.TargetBehaviorLive.ReviewTest do
 
       # Survives reload
       {:ok, reloaded_view, _html} =
-        live(conn, ~p"/patients/#{patient.id}/target_behaviors/#{target_behavior.id}/review")
+        live(
+          conn,
+          ~p"/patients/#{patient.id}/target_behaviors/#{target_behavior.id}/review?paso=analisis"
+        )
 
       assert has_element?(
                reloaded_view,
@@ -2348,7 +2440,10 @@ defmodule AletheaWeb.TargetBehaviorLive.ReviewTest do
       end)
 
       {:ok, view, _html} =
-        live(conn, ~p"/patients/#{patient.id}/target_behaviors/#{target_behavior.id}/review")
+        live(
+          conn,
+          ~p"/patients/#{patient.id}/target_behaviors/#{target_behavior.id}/review?paso=analisis"
+        )
 
       view |> element("#generate-functional-analysis-draft") |> render_click()
       assert_receive {:chain_running, chain_pid}
@@ -2388,7 +2483,10 @@ defmodule AletheaWeb.TargetBehaviorLive.ReviewTest do
 
       # Reloading view retains the clinician's edit
       {:ok, reloaded_view, _html} =
-        live(conn, ~p"/patients/#{patient.id}/target_behaviors/#{target_behavior.id}/review")
+        live(
+          conn,
+          ~p"/patients/#{patient.id}/target_behaviors/#{target_behavior.id}/review?paso=analisis"
+        )
 
       assert has_element?(
                reloaded_view,
@@ -2437,7 +2535,10 @@ defmodule AletheaWeb.TargetBehaviorLive.ReviewTest do
       end)
 
       {:ok, view, _html} =
-        live(conn, ~p"/patients/#{patient.id}/target_behaviors/#{target_behavior.id}/review")
+        live(
+          conn,
+          ~p"/patients/#{patient.id}/target_behaviors/#{target_behavior.id}/review?paso=analisis"
+        )
 
       view |> element("#generate-functional-analysis-draft") |> render_click()
       assert_receive {:chain_running, chain_pid}
@@ -2474,7 +2575,10 @@ defmodule AletheaWeb.TargetBehaviorLive.ReviewTest do
 
       # Reloading view retains the clinician's edit
       {:ok, reloaded_view, _html} =
-        live(conn, ~p"/patients/#{patient.id}/target_behaviors/#{target_behavior.id}/review")
+        live(
+          conn,
+          ~p"/patients/#{patient.id}/target_behaviors/#{target_behavior.id}/review?paso=analisis"
+        )
 
       assert has_element?(
                reloaded_view,
@@ -2523,7 +2627,10 @@ defmodule AletheaWeb.TargetBehaviorLive.ReviewTest do
       end)
 
       {:ok, view, _html} =
-        live(conn, ~p"/patients/#{patient.id}/target_behaviors/#{target_behavior.id}/review")
+        live(
+          conn,
+          ~p"/patients/#{patient.id}/target_behaviors/#{target_behavior.id}/review?paso=analisis"
+        )
 
       view |> element("#generate-functional-analysis-draft") |> render_click()
       assert_receive {:chain_running, chain_pid}
@@ -2608,7 +2715,10 @@ defmodule AletheaWeb.TargetBehaviorLive.ReviewTest do
       end)
 
       {:ok, view, _html} =
-        live(conn, ~p"/patients/#{patient.id}/target_behaviors/#{target_behavior.id}/review")
+        live(
+          conn,
+          ~p"/patients/#{patient.id}/target_behaviors/#{target_behavior.id}/review?paso=analisis"
+        )
 
       view |> element("#generate-functional-analysis-draft") |> render_click()
       assert_receive {:chain_running, chain_pid}
@@ -2700,7 +2810,10 @@ defmodule AletheaWeb.TargetBehaviorLive.ReviewTest do
       end)
 
       {:ok, view, _html} =
-        live(conn, ~p"/patients/#{patient.id}/target_behaviors/#{target_behavior.id}/review")
+        live(
+          conn,
+          ~p"/patients/#{patient.id}/target_behaviors/#{target_behavior.id}/review?paso=analisis"
+        )
 
       view |> element("#generate-functional-analysis-draft") |> render_click()
       assert_receive {:chain_running, chain_pid}
@@ -2765,7 +2878,10 @@ defmodule AletheaWeb.TargetBehaviorLive.ReviewTest do
       end)
 
       {:ok, view, _html} =
-        live(conn, ~p"/patients/#{patient.id}/target_behaviors/#{target_behavior.id}/review")
+        live(
+          conn,
+          ~p"/patients/#{patient.id}/target_behaviors/#{target_behavior.id}/review?paso=analisis"
+        )
 
       view |> element("#generate-functional-analysis-draft") |> render_click()
       render_async(view, 5_000)
@@ -2790,7 +2906,10 @@ defmodule AletheaWeb.TargetBehaviorLive.ReviewTest do
       target_behavior: target_behavior
     } do
       {:ok, view, _html} =
-        live(conn, ~p"/patients/#{patient.id}/target_behaviors/#{target_behavior.id}/review")
+        live(
+          conn,
+          ~p"/patients/#{patient.id}/target_behaviors/#{target_behavior.id}/review?paso=analisis"
+        )
 
       assert has_element?(view, "#editor-draft-status", "Borrador vacío")
       assert has_element?(view, "#draft-status-label", "Borrador vacío")
@@ -2816,7 +2935,10 @@ defmodule AletheaWeb.TargetBehaviorLive.ReviewTest do
       assert content.antecedents_distal == "Autosaved distal content"
 
       {:ok, remounted_view, _html} =
-        live(conn, ~p"/patients/#{patient.id}/target_behaviors/#{target_behavior.id}/review")
+        live(
+          conn,
+          ~p"/patients/#{patient.id}/target_behaviors/#{target_behavior.id}/review?paso=analisis"
+        )
 
       assert has_element?(
                remounted_view,
@@ -2833,7 +2955,7 @@ defmodule AletheaWeb.TargetBehaviorLive.ReviewTest do
       {:ok, other_view, _html} =
         live(
           conn,
-          ~p"/patients/#{other_patient.id}/target_behaviors/#{other_target.id}/review"
+          ~p"/patients/#{other_patient.id}/target_behaviors/#{other_target.id}/review?paso=analisis"
         )
 
       assert has_element?(other_view, "#editor-draft-status", "Borrador vacío")
@@ -2861,7 +2983,10 @@ defmodule AletheaWeb.TargetBehaviorLive.ReviewTest do
            target_behavior: target_behavior
          } do
       {:ok, view, _html} =
-        live(conn, ~p"/patients/#{patient.id}/target_behaviors/#{target_behavior.id}/review")
+        live(
+          conn,
+          ~p"/patients/#{patient.id}/target_behaviors/#{target_behavior.id}/review?paso=analisis"
+        )
 
       saving_html =
         render_change(view, "change_functional_analysis", %{
@@ -2916,10 +3041,16 @@ defmodule AletheaWeb.TargetBehaviorLive.ReviewTest do
                )
 
       {:ok, view1, _html} =
-        live(conn, ~p"/patients/#{patient.id}/target_behaviors/#{target_behavior.id}/review")
+        live(
+          conn,
+          ~p"/patients/#{patient.id}/target_behaviors/#{target_behavior.id}/review?paso=analisis"
+        )
 
       {:ok, view2, _html} =
-        live(conn, ~p"/patients/#{patient.id}/target_behaviors/#{target_behavior.id}/review")
+        live(
+          conn,
+          ~p"/patients/#{patient.id}/target_behaviors/#{target_behavior.id}/review?paso=analisis"
+        )
 
       render_change(view2, "change_functional_analysis", %{
         "functional_analysis" => %{"response_motor" => "Tab 2 edit"}
@@ -2975,7 +3106,10 @@ defmodule AletheaWeb.TargetBehaviorLive.ReviewTest do
            target_behavior: target_behavior
          } do
       {:ok, view, _html} =
-        live(conn, ~p"/patients/#{patient.id}/target_behaviors/#{target_behavior.id}/review")
+        live(
+          conn,
+          ~p"/patients/#{patient.id}/target_behaviors/#{target_behavior.id}/review?paso=analisis"
+        )
 
       render_change(view, "change_functional_analysis", %{
         "functional_analysis" => %{"antecedents_distal" => "Change 1"}
@@ -3038,7 +3172,10 @@ defmodule AletheaWeb.TargetBehaviorLive.ReviewTest do
       target_behavior: target_behavior
     } do
       {:ok, view, _html} =
-        live(conn, ~p"/patients/#{patient.id}/target_behaviors/#{target_behavior.id}/review")
+        live(
+          conn,
+          ~p"/patients/#{patient.id}/target_behaviors/#{target_behavior.id}/review?paso=analisis"
+        )
 
       html =
         view
@@ -3358,7 +3495,7 @@ defmodule AletheaWeb.TargetBehaviorLive.ReviewTest do
     end
 
     defp review_path(patient, target_behavior),
-      do: ~p"/patients/#{patient.id}/target_behaviors/#{target_behavior.id}/review"
+      do: ~p"/patients/#{patient.id}/target_behaviors/#{target_behavior.id}/review?paso=analisis"
 
     defp persist_draft!(professional, patient, target_behavior, params) do
       {:ok, draft} =
@@ -4299,7 +4436,10 @@ defmodule AletheaWeb.TargetBehaviorLive.ReviewTest do
       target_behavior: target_behavior
     } do
       {:ok, view, _html} =
-        live(conn, ~p"/patients/#{patient.id}/target_behaviors/#{target_behavior.id}/review")
+        live(
+          conn,
+          ~p"/patients/#{patient.id}/target_behaviors/#{target_behavior.id}/review?paso=analisis"
+        )
 
       html =
         view
@@ -4331,7 +4471,10 @@ defmodule AletheaWeb.TargetBehaviorLive.ReviewTest do
       target_behavior: target_behavior
     } do
       {:ok, view, _html} =
-        live(conn, ~p"/patients/#{patient.id}/target_behaviors/#{target_behavior.id}/review")
+        live(
+          conn,
+          ~p"/patients/#{patient.id}/target_behaviors/#{target_behavior.id}/review?paso=analisis"
+        )
 
       refute has_element?(view, "#note-form")
     end
@@ -4342,7 +4485,10 @@ defmodule AletheaWeb.TargetBehaviorLive.ReviewTest do
       target_behavior: target_behavior
     } do
       {:ok, view, _html} =
-        live(conn, ~p"/patients/#{patient.id}/target_behaviors/#{target_behavior.id}/review")
+        live(
+          conn,
+          ~p"/patients/#{patient.id}/target_behaviors/#{target_behavior.id}/review?paso=analisis"
+        )
 
       assert has_element?(view, "#functional-analysis-form")
       assert has_element?(view, "#functional-analysis-antecedents")
@@ -4359,7 +4505,10 @@ defmodule AletheaWeb.TargetBehaviorLive.ReviewTest do
       target_behavior: target_behavior
     } do
       {:ok, view, _html} =
-        live(conn, ~p"/patients/#{patient.id}/target_behaviors/#{target_behavior.id}/review")
+        live(
+          conn,
+          ~p"/patients/#{patient.id}/target_behaviors/#{target_behavior.id}/review?paso=analisis"
+        )
 
       assert has_element?(view, "#functional-analysis-antecedents-distal")
       assert has_element?(view, "#functional-analysis-organism-learning-history")
@@ -4405,7 +4554,10 @@ defmodule AletheaWeb.TargetBehaviorLive.ReviewTest do
       )
 
       {:ok, _view, html} =
-        live(conn, ~p"/patients/#{patient.id}/target_behaviors/#{target_behavior.id}/review")
+        live(
+          conn,
+          ~p"/patients/#{patient.id}/target_behaviors/#{target_behavior.id}/review?paso=evidencias"
+        )
 
       assert html =~ "Eliminado legalmente el"
       assert html =~ "01/01/2026"
@@ -4443,7 +4595,10 @@ defmodule AletheaWeb.TargetBehaviorLive.ReviewTest do
                )
 
       {:ok, _view, html} =
-        live(conn, ~p"/patients/#{patient.id}/target_behaviors/#{target_behavior.id}/review")
+        live(
+          conn,
+          ~p"/patients/#{patient.id}/target_behaviors/#{target_behavior.id}/review?paso=evidencias"
+        )
 
       refute html =~ "Observacion a eliminar legalmente"
       assert html =~ "Eliminado legalmente el"
@@ -4482,7 +4637,10 @@ defmodule AletheaWeb.TargetBehaviorLive.ReviewTest do
       assert %DateTime{} = deleted_at
 
       {:ok, view, html} =
-        live(conn, ~p"/patients/#{patient.id}/target_behaviors/#{target_behavior.id}/review")
+        live(
+          conn,
+          ~p"/patients/#{patient.id}/target_behaviors/#{target_behavior.id}/review?paso=analisis"
+        )
 
       refute html =~ "Borrador a eliminar legalmente"
       assert has_element?(view, "#draft-tombstone")
@@ -4509,14 +4667,18 @@ defmodule AletheaWeb.TargetBehaviorLive.ReviewTest do
       target_behavior: target_behavior
     } do
       {:ok, view, html} =
-        live(conn, ~p"/patients/#{patient.id}/target_behaviors/#{target_behavior.id}/review")
+        live(
+          conn,
+          ~p"/patients/#{patient.id}/target_behaviors/#{target_behavior.id}/review?paso=evidencias"
+        )
 
       assert has_element?(view, "#clinical-workbench-header")
       assert has_element?(view, "#patient-alias", patient.alias)
       assert has_element?(view, "#target-behavior-description", "Conducta objetivo")
-      assert has_element?(view, "#stat-evidence .stat-tile__value", "0")
-      assert has_element?(view, "#stat-observations .stat-tile__value", "0")
-      assert has_element?(view, "#stat-proposals .stat-tile__value", "0")
+      assert has_element?(view, "#stat-evidence", "0 citas")
+      assert has_element?(view, "#stat-observations", "0 observaciones")
+      assert has_element?(view, "#stat-proposals", "0 propuestas IA")
+      go_to_step(view, patient, target_behavior, "analisis")
       assert has_element?(view, "#draft-status-label", "Borrador vacío")
       assert html =~ patient.alias
       assert html =~ "Conducta objetivo"
@@ -4568,11 +4730,15 @@ defmodule AletheaWeb.TargetBehaviorLive.ReviewTest do
         )
 
       {:ok, view, _html} =
-        live(conn, ~p"/patients/#{patient.id}/target_behaviors/#{target_behavior.id}/review")
+        live(
+          conn,
+          ~p"/patients/#{patient.id}/target_behaviors/#{target_behavior.id}/review?paso=evidencias"
+        )
 
-      assert has_element?(view, "#stat-evidence .stat-tile__value", "1")
-      assert has_element?(view, "#stat-observations .stat-tile__value", "1")
-      assert has_element?(view, "#stat-proposals .stat-tile__value", "1")
+      assert has_element?(view, "#stat-evidence", "1 cita")
+      assert has_element?(view, "#stat-observations", "1 observación")
+      assert has_element?(view, "#stat-proposals", "1 propuesta IA")
+      go_to_step(view, patient, target_behavior, "analisis")
       assert has_element?(view, "#draft-status-label", "Guardado")
     end
 
@@ -4589,8 +4755,12 @@ defmodule AletheaWeb.TargetBehaviorLive.ReviewTest do
       )
 
       {:ok, view, _html} =
-        live(conn, ~p"/patients/#{patient.id}/target_behaviors/#{target_behavior.id}/review")
+        live(
+          conn,
+          ~p"/patients/#{patient.id}/target_behaviors/#{target_behavior.id}/review?paso=evidencias"
+        )
 
+      go_to_step(view, patient, target_behavior, "analisis")
       assert has_element?(view, "#draft-status-label", "Eliminado legalmente")
     end
   end
@@ -4602,14 +4772,17 @@ defmodule AletheaWeb.TargetBehaviorLive.ReviewTest do
       target_behavior: target_behavior
     } do
       {:ok, view, _html} =
-        live(conn, ~p"/patients/#{patient.id}/target_behaviors/#{target_behavior.id}/review")
+        live(
+          conn,
+          ~p"/patients/#{patient.id}/target_behaviors/#{target_behavior.id}/review?paso=evidencias"
+        )
 
-      assert has_element?(view, "#cite-evidence-header", "Citar evidencia")
+      assert has_element?(view, "#cite-evidence-header", "Elegir de todas las fuentes")
       assert has_element?(view, "#evidence-guide")
-      assert has_element?(view, "#cite-evidence-guide", "Citar evidencia")
+      assert has_element?(view, "#cite-evidence-guide", "Elegir de todas las fuentes")
       refute has_element?(view, "#empty-evidence")
       refute has_element?(view, "#empty-proposals")
-      assert has_element?(view, "#functional-analysis-form")
+      assert has_element?(view, "#continue-to-analysis", "Continuar al análisis")
     end
 
     test "guides the clinician to suggest patterns when evidence exists but proposals do not", %{
@@ -4632,13 +4805,17 @@ defmodule AletheaWeb.TargetBehaviorLive.ReviewTest do
       )
 
       {:ok, view, _html} =
-        live(conn, ~p"/patients/#{patient.id}/target_behaviors/#{target_behavior.id}/review")
+        live(
+          conn,
+          ~p"/patients/#{patient.id}/target_behaviors/#{target_behavior.id}/review?paso=evidencias"
+        )
 
-      assert has_element?(view, "#evidence-guide")
-      assert has_element?(view, "#suggest-patterns-guide.button-primary", "Sugerir patrones (IA)")
-      refute has_element?(view, "#evidence-guide #cite-evidence-guide")
-      refute has_element?(view, "#cite-evidence-header.button-primary")
-      assert has_element?(view, "#functional-analysis-form")
+      refute has_element?(view, "#evidence-guide")
+      assert has_element?(view, "#proposals-guide", "Ya hay evidencia citada")
+      assert has_element?(view, "#suggest-patterns", "Sugerir patrones (IA)")
+      assert view |> element("#suggest-patterns", "Sugerir patrones (IA)") |> render() =~ "button"
+      refute has_element?(view, "#suggest-patterns-guide")
+      assert has_element?(view, "#cite-evidence-header")
     end
 
     test "opening shows every full source in an accessible feed and preserves domain order",
@@ -4674,7 +4851,10 @@ defmodule AletheaWeb.TargetBehaviorLive.ReviewTest do
         )
 
       {:ok, view, _html} =
-        live(conn, ~p"/patients/#{patient.id}/target_behaviors/#{target_behavior.id}/review")
+        live(
+          conn,
+          ~p"/patients/#{patient.id}/target_behaviors/#{target_behavior.id}/review?paso=evidencias"
+        )
 
       html = view |> element("#cite-evidence-header") |> render_click()
 
@@ -4802,7 +4982,10 @@ defmodule AletheaWeb.TargetBehaviorLive.ReviewTest do
         )
 
       {:ok, view, _html} =
-        live(conn, ~p"/patients/#{patient.id}/target_behaviors/#{target_behavior.id}/review")
+        live(
+          conn,
+          ~p"/patients/#{patient.id}/target_behaviors/#{target_behavior.id}/review?paso=evidencias"
+        )
 
       view |> element("#cite-evidence-header") |> render_click()
       view |> element("#evidence-source-#{note.id}") |> render_click()
@@ -4827,7 +5010,7 @@ defmodule AletheaWeb.TargetBehaviorLive.ReviewTest do
 
       assert Repo.aggregate(ConsultationEvidence, :count) == 1
       refute has_element?(view, "#evidence-citation-flow")
-      assert has_element?(view, "#stat-evidence .stat-tile__value", "1")
+      assert has_element?(view, "#stat-evidence", "1 cita")
       refute has_element?(view, "#suggest-patterns[disabled]")
       assert has_element?(view, ".review-item--evidence", "sueño interrumpido")
     end
@@ -4847,7 +5030,10 @@ defmodule AletheaWeb.TargetBehaviorLive.ReviewTest do
         )
 
       {:ok, view, _html} =
-        live(conn, ~p"/patients/#{patient.id}/target_behaviors/#{target_behavior.id}/review")
+        live(
+          conn,
+          ~p"/patients/#{patient.id}/target_behaviors/#{target_behavior.id}/review?paso=evidencias"
+        )
 
       view |> element("#cite-evidence-header") |> render_click()
       view |> element("#cancel-evidence-citation") |> render_click()
@@ -4886,7 +5072,10 @@ defmodule AletheaWeb.TargetBehaviorLive.ReviewTest do
         ClinicalRecord.create_clinical_note(professional, patient.id, "Fuente que será retirada")
 
       {:ok, view, _html} =
-        live(conn, ~p"/patients/#{patient.id}/target_behaviors/#{target_behavior.id}/review")
+        live(
+          conn,
+          ~p"/patients/#{patient.id}/target_behaviors/#{target_behavior.id}/review?paso=evidencias"
+        )
 
       view |> element("#cite-evidence-header") |> render_click()
       view |> element("#evidence-source-#{note.id}") |> render_click()
@@ -4914,7 +5103,10 @@ defmodule AletheaWeb.TargetBehaviorLive.ReviewTest do
         ClinicalRecord.create_clinical_note(professional, patient.id, "Texto autorizado exacto")
 
       {:ok, view, _html} =
-        live(conn, ~p"/patients/#{patient.id}/target_behaviors/#{target_behavior.id}/review")
+        live(
+          conn,
+          ~p"/patients/#{patient.id}/target_behaviors/#{target_behavior.id}/review?paso=evidencias"
+        )
 
       view |> element("#cite-evidence-header") |> render_click()
 
@@ -4946,13 +5138,14 @@ defmodule AletheaWeb.TargetBehaviorLive.ReviewTest do
            target_behavior: target_behavior
          } do
       {:ok, view, _html} =
-        live(conn, ~p"/patients/#{patient.id}/target_behaviors/#{target_behavior.id}/review")
+        live(
+          conn,
+          ~p"/patients/#{patient.id}/target_behaviors/#{target_behavior.id}/review?paso=evidencias"
+        )
 
       assert has_element?(view, "#evidence-guide")
       refute has_element?(view, "#empty-evidence")
       refute has_element?(view, "#empty-proposals")
-
-      view |> element("#input-tab-observations") |> render_click()
 
       assert has_element?(view, "#empty-observations")
 
@@ -4962,6 +5155,7 @@ defmodule AletheaWeb.TargetBehaviorLive.ReviewTest do
                "Sin observaciones del clínico"
              )
 
+      go_to_step(view, patient, target_behavior, "analisis")
       assert has_element?(view, "#empty-draft")
 
       assert has_element?(
@@ -5002,16 +5196,16 @@ defmodule AletheaWeb.TargetBehaviorLive.ReviewTest do
       )
 
       {:ok, view, _html} =
-        live(conn, ~p"/patients/#{patient.id}/target_behaviors/#{target_behavior.id}/review")
+        live(
+          conn,
+          ~p"/patients/#{patient.id}/target_behaviors/#{target_behavior.id}/review?paso=evidencias"
+        )
 
       refute has_element?(view, "#evidence-guide")
       refute has_element?(view, "#empty-evidence")
       refute has_element?(view, "#empty-proposals")
 
-      view |> element("#input-tab-observations") |> render_click()
-
       assert has_element?(view, "#empty-observations")
-      assert has_element?(view, "#empty-draft")
 
       # Adding an observation removes the observations empty state
       view |> element("#toggle-observation-form") |> render_click()
@@ -5021,7 +5215,10 @@ defmodule AletheaWeb.TargetBehaviorLive.ReviewTest do
       |> render_submit()
 
       refute has_element?(view, "#empty-observations")
-      assert has_element?(view, "#stat-observations .stat-tile__value", "1")
+      assert has_element?(view, "#stat-observations", "1 observación")
+
+      go_to_step(view, patient, target_behavior, "analisis")
+      assert has_element?(view, "#empty-draft")
 
       # Saving structured analysis removes the draft empty state
       view
@@ -5043,7 +5240,10 @@ defmodule AletheaWeb.TargetBehaviorLive.ReviewTest do
            target_behavior: target_behavior
          } do
       {:ok, view, _html} =
-        live(conn, ~p"/patients/#{patient.id}/target_behaviors/#{target_behavior.id}/review")
+        live(
+          conn,
+          ~p"/patients/#{patient.id}/target_behaviors/#{target_behavior.id}/review?paso=evidencias"
+        )
 
       assert has_element?(view, "#suggest-patterns[disabled]")
       assert has_element?(view, "#ai-insufficient-evidence-hint")
@@ -5076,7 +5276,10 @@ defmodule AletheaWeb.TargetBehaviorLive.ReviewTest do
       )
 
       {:ok, view, _html} =
-        live(conn, ~p"/patients/#{patient.id}/target_behaviors/#{target_behavior.id}/review")
+        live(
+          conn,
+          ~p"/patients/#{patient.id}/target_behaviors/#{target_behavior.id}/review?paso=evidencias"
+        )
 
       refute has_element?(view, "#suggest-patterns[disabled]")
       refute has_element?(view, "#ai-insufficient-evidence-hint")
@@ -5113,7 +5316,10 @@ defmodule AletheaWeb.TargetBehaviorLive.ReviewTest do
         )
 
       {:ok, view, _html} =
-        live(conn, ~p"/patients/#{patient.id}/target_behaviors/#{target_behavior.id}/review")
+        live(
+          conn,
+          ~p"/patients/#{patient.id}/target_behaviors/#{target_behavior.id}/review?paso=evidencias"
+        )
 
       view
       |> element("button[phx-click='start_edit_proposal'][phx-value-id='#{proposal.id}']")
@@ -5148,7 +5354,10 @@ defmodule AletheaWeb.TargetBehaviorLive.ReviewTest do
         )
 
       {:ok, view, _html} =
-        live(conn, ~p"/patients/#{patient.id}/target_behaviors/#{target_behavior.id}/review")
+        live(
+          conn,
+          ~p"/patients/#{patient.id}/target_behaviors/#{target_behavior.id}/review?paso=evidencias"
+        )
 
       html =
         view
@@ -5186,7 +5395,10 @@ defmodule AletheaWeb.TargetBehaviorLive.ReviewTest do
       )
 
       {:ok, view, _html} =
-        live(conn, ~p"/patients/#{patient.id}/target_behaviors/#{target_behavior.id}/review")
+        live(
+          conn,
+          ~p"/patients/#{patient.id}/target_behaviors/#{target_behavior.id}/review?paso=evidencias"
+        )
 
       html =
         view
@@ -5197,6 +5409,7 @@ defmodule AletheaWeb.TargetBehaviorLive.ReviewTest do
                "Propuesta aceptada. Permanece disponible para clasificación y ubicación manual."
 
       assert Repo.get!(AIProposal, proposal.id).status == "accepted"
+      go_to_step(view, patient, target_behavior, "analisis")
       assert has_element?(view, "#draft-tombstone")
     end
 
@@ -5219,7 +5432,10 @@ defmodule AletheaWeb.TargetBehaviorLive.ReviewTest do
         )
 
       {:ok, view, _html} =
-        live(conn, ~p"/patients/#{patient.id}/target_behaviors/#{target_behavior.id}/review")
+        live(
+          conn,
+          ~p"/patients/#{patient.id}/target_behaviors/#{target_behavior.id}/review?paso=evidencias"
+        )
 
       assert has_element?(
                view,
@@ -5240,7 +5456,10 @@ defmodule AletheaWeb.TargetBehaviorLive.ReviewTest do
       target_behavior: target_behavior
     } do
       {:ok, view, _html} =
-        live(conn, ~p"/patients/#{patient.id}/target_behaviors/#{target_behavior.id}/review")
+        live(
+          conn,
+          ~p"/patients/#{patient.id}/target_behaviors/#{target_behavior.id}/review?paso=evidencias"
+        )
 
       view |> element("#toggle-observation-form") |> render_click()
 
@@ -5302,12 +5521,15 @@ defmodule AletheaWeb.TargetBehaviorLive.ReviewTest do
         )
 
       {:ok, view, _html} =
-        live(conn, ~p"/patients/#{patient.id}/target_behaviors/#{target_behavior.id}/review")
+        live(
+          conn,
+          ~p"/patients/#{patient.id}/target_behaviors/#{target_behavior.id}/review?paso=evidencias"
+        )
 
       render_async(view)
 
       action = "#cite-suggested-candidate-#{candidate.id}"
-      assert has_element?(view, action, "+ Citar todo")
+      assert has_element?(view, action, "Agregar a la evidencia")
 
       render_click(view, "cite_suggested_candidate", %{
         "id" => candidate.id,
@@ -5327,7 +5549,7 @@ defmodule AletheaWeb.TargetBehaviorLive.ReviewTest do
                PatientVault.decrypt(evidence.encrypted_excerpt, clinical_record_dek)
 
       refute has_element?(view, "#suggested-candidate-#{candidate.id}")
-      assert has_element?(view, "#stat-evidence .stat-tile__value", "1")
+      assert has_element?(view, "#stat-evidence", "1 cita")
       assert has_element?(view, ".review-item--evidence", content)
     end
 
@@ -5366,12 +5588,15 @@ defmodule AletheaWeb.TargetBehaviorLive.ReviewTest do
         )
 
       {:ok, view, _html} =
-        live(conn, ~p"/patients/#{patient.id}/target_behaviors/#{target_behavior.id}/review")
+        live(
+          conn,
+          ~p"/patients/#{patient.id}/target_behaviors/#{target_behavior.id}/review?paso=evidencias"
+        )
 
       render_async(view)
 
       action = "#cite-suggested-candidate-#{candidate.id}"
-      assert has_element?(view, action, "+ Citar todo")
+      assert has_element?(view, action, "Agregar a la evidencia")
 
       render_click(view, "cite_suggested_candidate", %{
         "id" => candidate.id,
@@ -5398,7 +5623,10 @@ defmodule AletheaWeb.TargetBehaviorLive.ReviewTest do
       target_behavior: target_behavior
     } do
       {:ok, view, html} =
-        live(conn, ~p"/patients/#{patient.id}/target_behaviors/#{target_behavior.id}/review")
+        live(
+          conn,
+          ~p"/patients/#{patient.id}/target_behaviors/#{target_behavior.id}/review?paso=evidencias"
+        )
 
       assert has_element?(view, "#clinical-workbench-header")
       assert has_element?(view, "#review-timeline")
@@ -5436,7 +5664,10 @@ defmodule AletheaWeb.TargetBehaviorLive.ReviewTest do
       end
 
       {:ok, view, _html} =
-        live(conn, ~p"/patients/#{patient.id}/target_behaviors/#{target_behavior.id}/review")
+        live(
+          conn,
+          ~p"/patients/#{patient.id}/target_behaviors/#{target_behavior.id}/review?paso=evidencias"
+        )
 
       _rendered = render_async(view)
 
@@ -5449,7 +5680,7 @@ defmodule AletheaWeb.TargetBehaviorLive.ReviewTest do
         assert element(view, "#{card_selector} .badge--affinity") |> render() =~ "Alta afinidad"
 
         assert element(view, "#{card_selector} .badge--source-kind") |> render() =~
-                 ~r/Nota clínica|Mensaje del paciente/
+                 ~r/Nota clínica|Mensaje entrante/
 
         assert has_element?(view, "#{card_selector} .suggested-candidate-card__time")
 
@@ -5459,7 +5690,7 @@ defmodule AletheaWeb.TargetBehaviorLive.ReviewTest do
         assert has_element?(
                  view,
                  "#{card_selector} button[phx-click='cite_suggested_candidate']",
-                 "+ Citar todo"
+                 "Agregar a la evidencia"
                )
       end
     end
@@ -5488,13 +5719,16 @@ defmodule AletheaWeb.TargetBehaviorLive.ReviewTest do
         )
 
       {:ok, view, _html} =
-        live(conn, ~p"/patients/#{patient.id}/target_behaviors/#{target_behavior.id}/review")
+        live(
+          conn,
+          ~p"/patients/#{patient.id}/target_behaviors/#{target_behavior.id}/review?paso=evidencias"
+        )
 
       render_async(view)
 
       assert has_element?(view, "#suggested-candidate-#{candidate.id}")
       refute has_element?(view, "#cite-suggested-candidate-#{candidate.id}")
-      assert has_element?(view, "#dismiss-suggested-candidate-#{candidate.id}", "Descartar ✕")
+      assert has_element?(view, "#dismiss-suggested-candidate-#{candidate.id}", "Descartar")
     end
 
     test "renders clean empty state when no eligible candidates are available", %{
@@ -5503,7 +5737,10 @@ defmodule AletheaWeb.TargetBehaviorLive.ReviewTest do
       target_behavior: target_behavior
     } do
       {:ok, view, _html} =
-        live(conn, ~p"/patients/#{patient.id}/target_behaviors/#{target_behavior.id}/review")
+        live(
+          conn,
+          ~p"/patients/#{patient.id}/target_behaviors/#{target_behavior.id}/review?paso=evidencias"
+        )
 
       render_async(view)
 
@@ -5524,7 +5761,10 @@ defmodule AletheaWeb.TargetBehaviorLive.ReviewTest do
         ClinicalRecord.create_target_behavior(professional, patient.id, "   ")
 
       {:ok, view, _html} =
-        live(conn, ~p"/patients/#{patient.id}/target_behaviors/#{target_behavior.id}/review")
+        live(
+          conn,
+          ~p"/patients/#{patient.id}/target_behaviors/#{target_behavior.id}/review?paso=evidencias"
+        )
 
       render_async(view)
 
@@ -5554,12 +5794,15 @@ defmodule AletheaWeb.TargetBehaviorLive.ReviewTest do
         )
 
       {:ok, view, _html} =
-        live(conn, ~p"/patients/#{patient.id}/target_behaviors/#{target_behavior.id}/review")
+        live(
+          conn,
+          ~p"/patients/#{patient.id}/target_behaviors/#{target_behavior.id}/review?paso=evidencias"
+        )
 
       render_async(view)
 
       dismiss_action = "#dismiss-suggested-candidate-#{candidate.id}"
-      assert has_element?(view, dismiss_action, "Descartar ✕")
+      assert has_element?(view, dismiss_action, "Descartar")
     end
 
     test "dismissing a suggestion records dismissal in database, displays flash, and removes the card",
@@ -5583,7 +5826,10 @@ defmodule AletheaWeb.TargetBehaviorLive.ReviewTest do
         )
 
       {:ok, view, _html} =
-        live(conn, ~p"/patients/#{patient.id}/target_behaviors/#{target_behavior.id}/review")
+        live(
+          conn,
+          ~p"/patients/#{patient.id}/target_behaviors/#{target_behavior.id}/review?paso=evidencias"
+        )
 
       render_async(view)
 
@@ -5647,7 +5893,10 @@ defmodule AletheaWeb.TargetBehaviorLive.ReviewTest do
         )
 
       {:ok, view, _html} =
-        live(conn, ~p"/patients/#{patient.id}/target_behaviors/#{target_behavior.id}/review")
+        live(
+          conn,
+          ~p"/patients/#{patient.id}/target_behaviors/#{target_behavior.id}/review?paso=evidencias"
+        )
 
       render_async(view)
 
@@ -5661,7 +5910,10 @@ defmodule AletheaWeb.TargetBehaviorLive.ReviewTest do
 
       # Reload the page
       {:ok, view_reloaded, _html} =
-        live(conn, ~p"/patients/#{patient.id}/target_behaviors/#{target_behavior.id}/review")
+        live(
+          conn,
+          ~p"/patients/#{patient.id}/target_behaviors/#{target_behavior.id}/review?paso=evidencias"
+        )
 
       render_async(view_reloaded)
 
@@ -5692,7 +5944,10 @@ defmodule AletheaWeb.TargetBehaviorLive.ReviewTest do
         )
 
       {:ok, view, _html} =
-        live(conn, ~p"/patients/#{patient.id}/target_behaviors/#{target_behavior.id}/review")
+        live(
+          conn,
+          ~p"/patients/#{patient.id}/target_behaviors/#{target_behavior.id}/review?paso=evidencias"
+        )
 
       render_async(view)
 
@@ -5700,7 +5955,7 @@ defmodule AletheaWeb.TargetBehaviorLive.ReviewTest do
       refute has_element?(view, "#cite-suggested-candidate-#{candidate.id}")
 
       dismiss_btn = element(view, "#dismiss-suggested-candidate-#{candidate.id}")
-      assert render(dismiss_btn) =~ "Descartar ✕"
+      assert render(dismiss_btn) =~ "Descartar"
 
       render_click(dismiss_btn)
 
@@ -5716,7 +5971,10 @@ defmodule AletheaWeb.TargetBehaviorLive.ReviewTest do
       target_behavior: target_behavior
     } do
       {:ok, view, _html} =
-        live(conn, ~p"/patients/#{patient.id}/target_behaviors/#{target_behavior.id}/review")
+        live(
+          conn,
+          ~p"/patients/#{patient.id}/target_behaviors/#{target_behavior.id}/review?paso=evidencias"
+        )
 
       render_async(view)
 
@@ -5736,7 +5994,10 @@ defmodule AletheaWeb.TargetBehaviorLive.ReviewTest do
       target_behavior: target_behavior
     } do
       {:ok, view, _html} =
-        live(conn, ~p"/patients/#{patient.id}/target_behaviors/#{target_behavior.id}/review")
+        live(
+          conn,
+          ~p"/patients/#{patient.id}/target_behaviors/#{target_behavior.id}/review?paso=evidencias"
+        )
 
       assert has_element?(view, "#suggested-evidence-panel #evidence-search-bar")
 
@@ -5792,7 +6053,10 @@ defmodule AletheaWeb.TargetBehaviorLive.ReviewTest do
         )
 
       {:ok, view, _html} =
-        live(conn, ~p"/patients/#{patient.id}/target_behaviors/#{target_behavior.id}/review")
+        live(
+          conn,
+          ~p"/patients/#{patient.id}/target_behaviors/#{target_behavior.id}/review?paso=evidencias"
+        )
 
       loading_html =
         view
@@ -5824,7 +6088,10 @@ defmodule AletheaWeb.TargetBehaviorLive.ReviewTest do
       target_behavior: target_behavior
     } do
       {:ok, view, _html} =
-        live(conn, ~p"/patients/#{patient.id}/target_behaviors/#{target_behavior.id}/review")
+        live(
+          conn,
+          ~p"/patients/#{patient.id}/target_behaviors/#{target_behavior.id}/review?paso=evidencias"
+        )
 
       view
       |> form("#evidence-search-form", %{"search" => %{"query" => "sin coincidencias"}})
@@ -5855,7 +6122,10 @@ defmodule AletheaWeb.TargetBehaviorLive.ReviewTest do
       )
 
       {:ok, view, _html} =
-        live(conn, ~p"/patients/#{patient.id}/target_behaviors/#{target_behavior.id}/review")
+        live(
+          conn,
+          ~p"/patients/#{patient.id}/target_behaviors/#{target_behavior.id}/review?paso=evidencias"
+        )
 
       render_async(view)
 
@@ -5891,7 +6161,10 @@ defmodule AletheaWeb.TargetBehaviorLive.ReviewTest do
       )
 
       {:ok, view, _html} =
-        live(conn, ~p"/patients/#{patient.id}/target_behaviors/#{target_behavior.id}/review")
+        live(
+          conn,
+          ~p"/patients/#{patient.id}/target_behaviors/#{target_behavior.id}/review?paso=evidencias"
+        )
 
       render_async(view)
 
@@ -5918,31 +6191,34 @@ defmodule AletheaWeb.TargetBehaviorLive.ReviewTest do
       target_behavior: target_behavior
     } do
       {:ok, view, _html} =
-        live(conn, ~p"/patients/#{patient.id}/target_behaviors/#{target_behavior.id}/review")
+        live(
+          conn,
+          ~p"/patients/#{patient.id}/target_behaviors/#{target_behavior.id}/review?paso=evidencias"
+        )
 
       assert has_element?(view, "#evidence-search-bar #evidence-search-filters")
 
       assert has_element?(
                view,
-               "#evidence-search-filter-all.filter-pill.filter-pill--active[aria-pressed='true']",
+               "#evidence-search-filter-all.filter-pill--active[aria-pressed='true']",
                "Todos"
              )
 
       assert has_element?(
                view,
-               "#evidence-search-filter-telegram.filter-pill[aria-pressed='false']",
+               "#evidence-search-filter-telegram.fa-pill[aria-pressed='false']",
                "Telegram"
              )
 
       assert has_element?(
                view,
-               "#evidence-search-filter-notes.filter-pill[aria-pressed='false']",
+               "#evidence-search-filter-notes.fa-pill[aria-pressed='false']",
                "Notas"
              )
 
       assert has_element?(
                view,
-               "#evidence-search-filter-sessions.filter-pill[aria-pressed='false']",
+               "#evidence-search-filter-sessions.fa-pill[aria-pressed='false']",
                "Sesiones"
              )
     end
@@ -5993,7 +6269,10 @@ defmodule AletheaWeb.TargetBehaviorLive.ReviewTest do
         )
 
       {:ok, view, _html} =
-        live(conn, ~p"/patients/#{patient.id}/target_behaviors/#{target_behavior.id}/review")
+        live(
+          conn,
+          ~p"/patients/#{patient.id}/target_behaviors/#{target_behavior.id}/review?paso=evidencias"
+        )
 
       view
       |> form("#evidence-search-form", %{"search" => %{"query" => query}})
@@ -6101,7 +6380,10 @@ defmodule AletheaWeb.TargetBehaviorLive.ReviewTest do
         )
 
       {:ok, view, _html} =
-        live(conn, ~p"/patients/#{patient.id}/target_behaviors/#{target_behavior.id}/review")
+        live(
+          conn,
+          ~p"/patients/#{patient.id}/target_behaviors/#{target_behavior.id}/review?paso=evidencias"
+        )
 
       # Select Telegram filter first
       view
@@ -6171,7 +6453,10 @@ defmodule AletheaWeb.TargetBehaviorLive.ReviewTest do
         )
 
       {:ok, view, _html} =
-        live(conn, ~p"/patients/#{patient.id}/target_behaviors/#{target_behavior.id}/review")
+        live(
+          conn,
+          ~p"/patients/#{patient.id}/target_behaviors/#{target_behavior.id}/review?paso=evidencias"
+        )
 
       render_async(view)
       assert has_element?(view, "#suggested-candidate-#{note.id}")
@@ -6209,7 +6494,10 @@ defmodule AletheaWeb.TargetBehaviorLive.ReviewTest do
         )
 
       {:ok, view, _html} =
-        live(conn, ~p"/patients/#{patient.id}/target_behaviors/#{target_behavior.id}/review")
+        live(
+          conn,
+          ~p"/patients/#{patient.id}/target_behaviors/#{target_behavior.id}/review?paso=evidencias"
+        )
 
       render_async(view)
       assert has_element?(view, "#suggested-candidate-#{note.id}")
@@ -6251,7 +6539,10 @@ defmodule AletheaWeb.TargetBehaviorLive.ReviewTest do
         )
 
       {:ok, view, _html} =
-        live(conn, ~p"/patients/#{patient.id}/target_behaviors/#{target_behavior.id}/review")
+        live(
+          conn,
+          ~p"/patients/#{patient.id}/target_behaviors/#{target_behavior.id}/review?paso=evidencias"
+        )
 
       view
       |> form("#evidence-search-form", %{"search" => %{"query" => query}})
@@ -6260,7 +6551,7 @@ defmodule AletheaWeb.TargetBehaviorLive.ReviewTest do
       render_async(view)
 
       action_selector = "#cite-search-result-#{chunk.id}"
-      assert has_element?(view, action_selector, "+ Citar")
+      assert has_element?(view, action_selector, "Agregar a la evidencia")
     end
 
     test "cites search result directly into ConsultationEvidence, streams into timeline, and shows visual confirmation",
@@ -6290,7 +6581,10 @@ defmodule AletheaWeb.TargetBehaviorLive.ReviewTest do
         )
 
       {:ok, view, _html} =
-        live(conn, ~p"/patients/#{patient.id}/target_behaviors/#{target_behavior.id}/review")
+        live(
+          conn,
+          ~p"/patients/#{patient.id}/target_behaviors/#{target_behavior.id}/review?paso=evidencias"
+        )
 
       view
       |> form("#evidence-search-form", %{"search" => %{"query" => query}})
@@ -6299,7 +6593,7 @@ defmodule AletheaWeb.TargetBehaviorLive.ReviewTest do
       render_async(view)
 
       action_selector = "#cite-search-result-#{chunk.id}"
-      assert has_element?(view, action_selector, "+ Citar")
+      assert has_element?(view, action_selector, "Agregar a la evidencia")
 
       render_click(view, "cite_search_result", %{
         "id" => chunk.id,
@@ -6321,13 +6615,13 @@ defmodule AletheaWeb.TargetBehaviorLive.ReviewTest do
                PatientVault.decrypt(evidence.encrypted_excerpt, clinical_record_dek)
 
       # Timeline updates immediately
-      assert has_element?(view, "#stat-evidence .stat-tile__value", "1")
+      assert has_element?(view, "#stat-evidence", "1 cita")
       assert has_element?(view, ".review-item--evidence", content)
 
       # Search result card displays visual confirmation of being cited
       card_selector = "#evidence-search-result-#{chunk.id}"
       assert has_element?(view, "#{card_selector}.suggested-candidate-card--cited")
-      assert has_element?(view, "#cited-confirmation-#{chunk.id}", "✓ Citado")
+      assert has_element?(view, "#cited-confirmation-#{chunk.id}", "Agregada")
       refute has_element?(view, action_selector)
     end
 
@@ -6365,7 +6659,10 @@ defmodule AletheaWeb.TargetBehaviorLive.ReviewTest do
         )
 
       {:ok, view, _html} =
-        live(conn, ~p"/patients/#{patient.id}/target_behaviors/#{target_behavior.id}/review")
+        live(
+          conn,
+          ~p"/patients/#{patient.id}/target_behaviors/#{target_behavior.id}/review?paso=evidencias"
+        )
 
       view
       |> form("#evidence-search-form", %{"search" => %{"query" => query}})
@@ -6374,7 +6671,7 @@ defmodule AletheaWeb.TargetBehaviorLive.ReviewTest do
       render_async(view)
 
       action_selector = "#cite-search-result-#{chunk.id}"
-      assert has_element?(view, action_selector, "+ Citar")
+      assert has_element?(view, action_selector, "Agregar a la evidencia")
 
       render_click(view, "cite_search_result", %{
         "id" => chunk.id,
@@ -6394,7 +6691,7 @@ defmodule AletheaWeb.TargetBehaviorLive.ReviewTest do
 
       card_selector = "#evidence-search-result-#{chunk.id}"
       assert has_element?(view, "#{card_selector}.suggested-candidate-card--cited")
-      assert has_element?(view, "#cited-confirmation-#{chunk.id}", "✓ Citado")
+      assert has_element?(view, "#cited-confirmation-#{chunk.id}", "Agregada")
       refute has_element?(view, action_selector)
     end
 
@@ -6441,7 +6738,10 @@ defmodule AletheaWeb.TargetBehaviorLive.ReviewTest do
         )
 
       {:ok, view, _html} =
-        live(conn, ~p"/patients/#{patient.id}/target_behaviors/#{target_behavior.id}/review")
+        live(
+          conn,
+          ~p"/patients/#{patient.id}/target_behaviors/#{target_behavior.id}/review?paso=evidencias"
+        )
 
       # Search 1
       view
@@ -6450,11 +6750,11 @@ defmodule AletheaWeb.TargetBehaviorLive.ReviewTest do
 
       render_async(view)
 
-      assert has_element?(view, "#cite-search-result-#{note1.id}", "+ Citar")
+      assert has_element?(view, "#cite-search-result-#{note1.id}", "Agregar a la evidencia")
 
       render_click(view, "cite_search_result", %{"id" => note1.id})
 
-      assert has_element?(view, "#cited-confirmation-#{note1.id}", "✓ Citado")
+      assert has_element?(view, "#cited-confirmation-#{note1.id}", "Agregada")
       refute has_element?(view, "#cite-search-result-#{note1.id}")
 
       # Search 2
@@ -6465,11 +6765,11 @@ defmodule AletheaWeb.TargetBehaviorLive.ReviewTest do
       render_async(view)
 
       # Note 1 remains marked as cited
-      assert has_element?(view, "#cited-confirmation-#{note1.id}", "✓ Citado")
+      assert has_element?(view, "#cited-confirmation-#{note1.id}", "Agregada")
       refute has_element?(view, "#cite-search-result-#{note1.id}")
 
       # Note 2 is un-cited and shows action
-      assert has_element?(view, "#cite-search-result-#{note2.id}", "+ Citar")
+      assert has_element?(view, "#cite-search-result-#{note2.id}", "Agregar a la evidencia")
       refute has_element?(view, "#cited-confirmation-#{note2.id}")
     end
 
@@ -6479,7 +6779,10 @@ defmodule AletheaWeb.TargetBehaviorLive.ReviewTest do
       target_behavior: target_behavior
     } do
       {:ok, view, _html} =
-        live(conn, ~p"/patients/#{patient.id}/target_behaviors/#{target_behavior.id}/review")
+        live(
+          conn,
+          ~p"/patients/#{patient.id}/target_behaviors/#{target_behavior.id}/review?paso=evidencias"
+        )
 
       render_click(view, "cite_search_result", %{"id" => Ecto.UUID.generate()})
 
@@ -6510,13 +6813,21 @@ defmodule AletheaWeb.TargetBehaviorLive.ReviewTest do
         )
 
       {:ok, view, _html} =
-        live(conn, ~p"/patients/#{patient.id}/target_behaviors/#{target_behavior.id}/review")
+        live(
+          conn,
+          ~p"/patients/#{patient.id}/target_behaviors/#{target_behavior.id}/review?paso=evidencias"
+        )
 
       render_async(view)
 
-      assert has_element?(view, "#cite-suggested-candidate-#{candidate.id}", "+ Citar todo")
+      assert has_element?(
+               view,
+               "#cite-suggested-candidate-#{candidate.id}",
+               "Agregar a la evidencia"
+             )
+
       assert has_element?(view, "#trim-suggested-candidate-#{candidate.id}", "Recortar")
-      assert has_element?(view, "#dismiss-suggested-candidate-#{candidate.id}", "Descartar ✕")
+      assert has_element?(view, "#dismiss-suggested-candidate-#{candidate.id}", "Descartar")
     end
 
     test "does not show [Recortar] action for uncitable suggestion source kinds", %{
@@ -6539,7 +6850,10 @@ defmodule AletheaWeb.TargetBehaviorLive.ReviewTest do
         )
 
       {:ok, view, _html} =
-        live(conn, ~p"/patients/#{patient.id}/target_behaviors/#{target_behavior.id}/review")
+        live(
+          conn,
+          ~p"/patients/#{patient.id}/target_behaviors/#{target_behavior.id}/review?paso=evidencias"
+        )
 
       render_async(view)
 
@@ -6569,7 +6883,10 @@ defmodule AletheaWeb.TargetBehaviorLive.ReviewTest do
         )
 
       {:ok, view, _html} =
-        live(conn, ~p"/patients/#{patient.id}/target_behaviors/#{target_behavior.id}/review")
+        live(
+          conn,
+          ~p"/patients/#{patient.id}/target_behaviors/#{target_behavior.id}/review?paso=evidencias"
+        )
 
       render_async(view)
 
@@ -6611,7 +6928,10 @@ defmodule AletheaWeb.TargetBehaviorLive.ReviewTest do
         )
 
       {:ok, view, _html} =
-        live(conn, ~p"/patients/#{patient.id}/target_behaviors/#{target_behavior.id}/review")
+        live(
+          conn,
+          ~p"/patients/#{patient.id}/target_behaviors/#{target_behavior.id}/review?paso=evidencias"
+        )
 
       render_async(view)
 
@@ -6626,7 +6946,13 @@ defmodule AletheaWeb.TargetBehaviorLive.ReviewTest do
       |> render_click()
 
       refute has_element?(view, "#trim-candidate-form-#{candidate.id}")
-      assert has_element?(view, "#cite-suggested-candidate-#{candidate.id}", "+ Citar todo")
+
+      assert has_element?(
+               view,
+               "#cite-suggested-candidate-#{candidate.id}",
+               "Agregar a la evidencia"
+             )
+
       assert has_element?(view, "#trim-suggested-candidate-#{candidate.id}", "Recortar")
 
       assert has_element?(
@@ -6667,7 +6993,10 @@ defmodule AletheaWeb.TargetBehaviorLive.ReviewTest do
         )
 
       {:ok, view, _html} =
-        live(conn, ~p"/patients/#{patient.id}/target_behaviors/#{target_behavior.id}/review")
+        live(
+          conn,
+          ~p"/patients/#{patient.id}/target_behaviors/#{target_behavior.id}/review?paso=evidencias"
+        )
 
       render_async(view)
 
@@ -6697,7 +7026,7 @@ defmodule AletheaWeb.TargetBehaviorLive.ReviewTest do
                PatientVault.decrypt(evidence.encrypted_excerpt, clinical_record_dek)
 
       refute has_element?(view, "#suggested-candidate-#{candidate.id}")
-      assert has_element?(view, "#stat-evidence .stat-tile__value", "1")
+      assert has_element?(view, "#stat-evidence", "1 cita")
       assert has_element?(view, ".review-item--evidence", trimmed_excerpt)
       refute has_element?(view, ".review-item--evidence", full_content)
     end
@@ -6722,7 +7051,10 @@ defmodule AletheaWeb.TargetBehaviorLive.ReviewTest do
         )
 
       {:ok, view, _html} =
-        live(conn, ~p"/patients/#{patient.id}/target_behaviors/#{target_behavior.id}/review")
+        live(
+          conn,
+          ~p"/patients/#{patient.id}/target_behaviors/#{target_behavior.id}/review?paso=evidencias"
+        )
 
       render_async(view)
 
@@ -6767,7 +7099,10 @@ defmodule AletheaWeb.TargetBehaviorLive.ReviewTest do
         )
 
       {:ok, view, _html} =
-        live(conn, ~p"/patients/#{patient.id}/target_behaviors/#{target_behavior.id}/review")
+        live(
+          conn,
+          ~p"/patients/#{patient.id}/target_behaviors/#{target_behavior.id}/review?paso=evidencias"
+        )
 
       render_async(view)
 
@@ -6821,7 +7156,10 @@ defmodule AletheaWeb.TargetBehaviorLive.ReviewTest do
         )
 
       {:ok, view, _html} =
-        live(conn, ~p"/patients/#{patient.id}/target_behaviors/#{target_behavior.id}/review")
+        live(
+          conn,
+          ~p"/patients/#{patient.id}/target_behaviors/#{target_behavior.id}/review?paso=evidencias"
+        )
 
       render_async(view)
 
@@ -6871,7 +7209,10 @@ defmodule AletheaWeb.TargetBehaviorLive.ReviewTest do
         )
 
       {:ok, view, _html} =
-        live(conn, ~p"/patients/#{patient.id}/target_behaviors/#{target_behavior.id}/review")
+        live(
+          conn,
+          ~p"/patients/#{patient.id}/target_behaviors/#{target_behavior.id}/review?paso=evidencias"
+        )
 
       render_async(view)
 
@@ -6921,7 +7262,10 @@ defmodule AletheaWeb.TargetBehaviorLive.ReviewTest do
         )
 
       {:ok, view, _html} =
-        live(conn, ~p"/patients/#{patient.id}/target_behaviors/#{target_behavior.id}/review")
+        live(
+          conn,
+          ~p"/patients/#{patient.id}/target_behaviors/#{target_behavior.id}/review?paso=evidencias"
+        )
 
       render_async(view)
 
@@ -6988,7 +7332,10 @@ defmodule AletheaWeb.TargetBehaviorLive.ReviewTest do
         )
 
       {:ok, view, _html} =
-        live(conn, ~p"/patients/#{patient.id}/target_behaviors/#{target_behavior.id}/review")
+        live(
+          conn,
+          ~p"/patients/#{patient.id}/target_behaviors/#{target_behavior.id}/review?paso=evidencias"
+        )
 
       render_async(view)
 
@@ -7039,7 +7386,10 @@ defmodule AletheaWeb.TargetBehaviorLive.ReviewTest do
         )
 
       {:ok, view, _html} =
-        live(conn, ~p"/patients/#{patient.id}/target_behaviors/#{target_behavior.id}/review")
+        live(
+          conn,
+          ~p"/patients/#{patient.id}/target_behaviors/#{target_behavior.id}/review?paso=evidencias"
+        )
 
       render_async(view)
 
@@ -7070,7 +7420,10 @@ defmodule AletheaWeb.TargetBehaviorLive.ReviewTest do
           )
 
         {:ok, view, _html} =
-          live(conn, ~p"/patients/#{patient.id}/target_behaviors/#{target_behavior.id}/review")
+          live(
+            conn,
+            ~p"/patients/#{patient.id}/target_behaviors/#{target_behavior.id}/review?paso=evidencias"
+          )
 
         render_async(view)
 
@@ -7178,7 +7531,10 @@ defmodule AletheaWeb.TargetBehaviorLive.ReviewTest do
         )
 
       {:ok, view, _html} =
-        live(conn, ~p"/patients/#{patient.id}/target_behaviors/#{target_behavior.id}/review")
+        live(
+          conn,
+          ~p"/patients/#{patient.id}/target_behaviors/#{target_behavior.id}/review?paso=analisis"
+        )
 
       assert has_element?(view, ".review-item--evidence", "Primera evidencia inicial")
       assert has_element?(view, ".review-item--evidence", "Segunda evidencia inicial")
@@ -7217,7 +7573,10 @@ defmodule AletheaWeb.TargetBehaviorLive.ReviewTest do
         )
 
       {:ok, view, _html} =
-        live(conn, ~p"/patients/#{patient.id}/target_behaviors/#{target_behavior.id}/review")
+        live(
+          conn,
+          ~p"/patients/#{patient.id}/target_behaviors/#{target_behavior.id}/review?paso=analisis"
+        )
 
       # Register version 1 to capture the baseline containing old_evidence.
       view
@@ -7242,7 +7601,10 @@ defmodule AletheaWeb.TargetBehaviorLive.ReviewTest do
 
       # Re-mount Workbench to verify timeline loading with baseline.
       {:ok, view, _html} =
-        live(conn, ~p"/patients/#{patient.id}/target_behaviors/#{target_behavior.id}/review")
+        live(
+          conn,
+          ~p"/patients/#{patient.id}/target_behaviors/#{target_behavior.id}/review?paso=analisis"
+        )
 
       # Old evidence remains visible and unmarked.
       assert has_element?(view, ".review-item--evidence", "Cita textual en la primera versión")
@@ -7290,7 +7652,10 @@ defmodule AletheaWeb.TargetBehaviorLive.ReviewTest do
         )
 
       {:ok, view, _html} =
-        live(conn, ~p"/patients/#{patient.id}/target_behaviors/#{target_behavior.id}/review")
+        live(
+          conn,
+          ~p"/patients/#{patient.id}/target_behaviors/#{target_behavior.id}/review?paso=analisis"
+        )
 
       view
       |> form("#functional-analysis-version-form", version: %{change_note: "Versión 1"})
@@ -7311,7 +7676,10 @@ defmodule AletheaWeb.TargetBehaviorLive.ReviewTest do
 
       # Re-mount view: new_evidence is marked
       {:ok, view, _html} =
-        live(conn, ~p"/patients/#{patient.id}/target_behaviors/#{target_behavior.id}/review")
+        live(
+          conn,
+          ~p"/patients/#{patient.id}/target_behaviors/#{target_behavior.id}/review?paso=analisis"
+        )
 
       assert has_element?(view, "#new-evidence-marker-#{new_evidence.id}")
 
@@ -7363,7 +7731,10 @@ defmodule AletheaWeb.TargetBehaviorLive.ReviewTest do
         )
 
       {:ok, view, _html} =
-        live(conn, ~p"/patients/#{patient.id}/target_behaviors/#{target_behavior.id}/review")
+        live(
+          conn,
+          ~p"/patients/#{patient.id}/target_behaviors/#{target_behavior.id}/review?paso=analisis"
+        )
 
       view
       |> form("#functional-analysis-version-form", version: %{change_note: "Versión 1"})
@@ -7383,7 +7754,10 @@ defmodule AletheaWeb.TargetBehaviorLive.ReviewTest do
 
       # Verify it is marked before deletion
       {:ok, view, _html} =
-        live(conn, ~p"/patients/#{patient.id}/target_behaviors/#{target_behavior.id}/review")
+        live(
+          conn,
+          ~p"/patients/#{patient.id}/target_behaviors/#{target_behavior.id}/review?paso=analisis"
+        )
 
       assert has_element?(view, "#new-evidence-marker-#{new_evidence.id}")
 
@@ -7396,7 +7770,10 @@ defmodule AletheaWeb.TargetBehaviorLive.ReviewTest do
 
       # Re-mount Workbench
       {:ok, view, _html} =
-        live(conn, ~p"/patients/#{patient.id}/target_behaviors/#{target_behavior.id}/review")
+        live(
+          conn,
+          ~p"/patients/#{patient.id}/target_behaviors/#{target_behavior.id}/review?paso=analisis"
+        )
 
       # Deleted evidence text is NOT visible in live evidence elements
       refute has_element?(view, ".review-item--evidence", "Cita a ser eliminada legalmente")
@@ -7445,7 +7822,10 @@ defmodule AletheaWeb.TargetBehaviorLive.ReviewTest do
         )
 
       {:ok, view_a, _html} =
-        live(conn, ~p"/patients/#{patient_a.id}/target_behaviors/#{target_behavior_a.id}/review")
+        live(
+          conn,
+          ~p"/patients/#{patient_a.id}/target_behaviors/#{target_behavior_a.id}/review?paso=analisis"
+        )
 
       view_a
       |> form("#functional-analysis-version-form", version: %{change_note: "Versión 1 de A"})
@@ -7470,7 +7850,10 @@ defmodule AletheaWeb.TargetBehaviorLive.ReviewTest do
 
       # Mount Patient B's workbench: no version registered, evidence is unmarked initial context
       {:ok, view_b, _html} =
-        live(conn, ~p"/patients/#{patient_b.id}/target_behaviors/#{target_behavior_b.id}/review")
+        live(
+          conn,
+          ~p"/patients/#{patient_b.id}/target_behaviors/#{target_behavior_b.id}/review?paso=analisis"
+        )
 
       assert has_element?(view_b, ".review-item--evidence", "Evidencia de Paciente B")
       refute has_element?(view_b, "#new-evidence-marker-#{ev_b.id}")
@@ -7480,7 +7863,7 @@ defmodule AletheaWeb.TargetBehaviorLive.ReviewTest do
       assert {:error, {:live_redirect, %{to: "/patients", flash: flash_mismatch}}} =
                live(
                  conn,
-                 ~p"/patients/#{patient_a.id}/target_behaviors/#{target_behavior_b.id}/review"
+                 ~p"/patients/#{patient_a.id}/target_behaviors/#{target_behavior_b.id}/review?paso=analisis"
                )
 
       assert flash_mismatch["error"] =~
@@ -7500,7 +7883,7 @@ defmodule AletheaWeb.TargetBehaviorLive.ReviewTest do
       assert {:error, {:live_redirect, %{to: "/patients", flash: flash_unauthorized}}} =
                live(
                  other_conn,
-                 ~p"/patients/#{patient_a.id}/target_behaviors/#{target_behavior_a.id}/review"
+                 ~p"/patients/#{patient_a.id}/target_behaviors/#{target_behavior_a.id}/review?paso=analisis"
                )
 
       assert flash_unauthorized["error"] =~
@@ -7562,7 +7945,10 @@ defmodule AletheaWeb.TargetBehaviorLive.ReviewTest do
       |> Repo.insert!()
 
       {:ok, view, _html} =
-        live(conn, ~p"/patients/#{patient.id}/target_behaviors/#{target_behavior.id}/review")
+        live(
+          conn,
+          ~p"/patients/#{patient.id}/target_behaviors/#{target_behavior.id}/review?paso=analisis"
+        )
 
       assert has_element?(
                view,
@@ -7625,8 +8011,344 @@ defmodule AletheaWeb.TargetBehaviorLive.ReviewTest do
       assert {:error, {:live_redirect, %{to: "/patients"}}} =
                live(
                  conn,
-                 ~p"/patients/#{patient.id}/target_behaviors/#{target_behavior.id}/review"
+                 ~p"/patients/#{patient.id}/target_behaviors/#{target_behavior.id}/review?paso=analisis"
                )
+    end
+  end
+
+  describe "two-step functional-analysis page (S13, S14)" do
+    test "opens on Evidencias while the conduct has no analysis, and ?paso= selects the step", %{
+      conn: conn,
+      patient: patient,
+      target_behavior: target_behavior
+    } do
+      {:ok, view, _html} =
+        live(conn, ~p"/patients/#{patient.id}/target_behaviors/#{target_behavior.id}/review")
+
+      assert has_element?(view, "#analysis-back-link", "Conductas objetivo")
+      assert has_element?(view, "#analysis-step-evidencias[aria-current='step']")
+      assert has_element?(view, "#suggested-evidence-panel")
+      refute has_element?(view, "#functional-analysis-form")
+
+      go_to_step(view, patient, target_behavior, "analisis")
+
+      assert has_element?(view, "#analysis-step-analisis[aria-current='step']")
+      refute has_element?(view, "#analysis-step-evidencias[aria-current]")
+      assert has_element?(view, "#functional-analysis-form")
+      refute has_element?(view, "#suggested-evidence-panel")
+    end
+
+    test "opens on Análisis funcional once the conduct has a saved analysis", %{
+      conn: conn,
+      professional: professional,
+      patient: patient,
+      target_behavior: target_behavior
+    } do
+      persist_draft!(professional, patient, target_behavior, eorc_params("V1"))
+
+      {:ok, view, _html} =
+        live(conn, ~p"/patients/#{patient.id}/target_behaviors/#{target_behavior.id}/review")
+
+      assert has_element?(view, "#analysis-step-analisis[aria-current='step']")
+
+      assert has_element?(
+               view,
+               "#functional-analysis-antecedents-distal",
+               "antecedents_distal V1"
+             )
+
+      {:ok, view, _html} =
+        live(
+          conn,
+          ~p"/patients/#{patient.id}/target_behaviors/#{target_behavior.id}/review?paso=evidencias"
+        )
+
+      assert has_element?(view, "#suggested-evidence-panel")
+      refute has_element?(view, "#functional-analysis-form")
+    end
+
+    test "the evolution timeline lists the versions, the working draft and Nuevo análisis, which continues from the latest version",
+         %{
+           conn: conn,
+           professional: professional,
+           patient: patient,
+           target_behavior: target_behavior
+         } do
+      v1 = register_version!(professional, patient, target_behavior, "V1", "Primera versión")
+      v2 = register_version!(professional, patient, target_behavior, "V2", "Suma al jefe")
+      persist_draft!(professional, patient, target_behavior, eorc_params("WIP"))
+
+      {:ok, view, html} =
+        live(conn, ~p"/patients/#{patient.id}/target_behaviors/#{target_behavior.id}/review")
+
+      assert has_element?(view, "#analysis-evolution", "Evolución del análisis")
+      assert has_element?(view, "#functional-analysis-version-option-#{v1.id}", "Versión 1")
+      assert has_element?(view, "#functional-analysis-version-option-#{v1.id}", "Primera versión")
+      assert has_element?(view, "#functional-analysis-version-option-#{v2.id}", "Versión 2")
+      assert has_element?(view, "#functional-analysis-version-option-#{v2.id}", "Suma al jefe")
+
+      assert has_element?(
+               view,
+               "#functional-analysis-working-draft-option[aria-pressed='true']",
+               "Borrador de trabajo"
+             )
+
+      assert has_element?(view, "#start-new-analysis", "Nuevo análisis")
+
+      assert has_element?(
+               view,
+               "#start-new-analysis",
+               "Parte del último registrado y deja el anterior como constancia."
+             )
+
+      positions =
+        Enum.map(
+          [
+            "functional-analysis-version-option-#{v1.id}",
+            "functional-analysis-version-option-#{v2.id}",
+            "functional-analysis-working-draft-option",
+            "start-new-analysis"
+          ],
+          fn id -> :binary.match(html, ~s(id="#{id}")) |> elem(0) end
+        )
+
+      assert positions == Enum.sort(positions)
+
+      view |> element("#start-new-analysis") |> render_click()
+
+      # The working draft has content, so the replacement is confirmed first.
+      assert has_element?(view, "#functional-analysis-version-view", "Versión 2")
+      assert has_element?(view, "#functional-analysis-version-continue-confirmation")
+
+      html =
+        view
+        |> element("#functional-analysis-version-continue-confirm")
+        |> render_click()
+
+      assert html =~ "Contenido de la Versión 2 copiado al borrador de trabajo."
+      _ = :sys.get_state(view.pid)
+
+      {:ok, content} =
+        ClinicalRecord.get_functional_analysis_content(
+          professional,
+          patient.id,
+          target_behavior.id
+        )
+
+      for field <- @eorc_fields do
+        assert Map.get(content, String.to_existing_atom(field)) == "#{field} V2"
+      end
+
+      assert version_count() == 2
+    end
+
+    test "Nuevo análisis is unavailable until a version is registered", %{
+      conn: conn,
+      patient: patient,
+      target_behavior: target_behavior
+    } do
+      {:ok, view, _html} =
+        live(
+          conn,
+          ~p"/patients/#{patient.id}/target_behaviors/#{target_behavior.id}/review?paso=analisis"
+        )
+
+      assert has_element?(view, "#start-new-analysis[disabled]")
+
+      render_click(view, "start_new_analysis", %{})
+
+      refute has_element?(view, "#functional-analysis-version-view")
+      assert has_element?(view, "#functional-analysis-form")
+    end
+
+    test "lists the analysis evidence read-only below the analysis", %{
+      conn: conn,
+      professional: professional,
+      patient: patient,
+      target_behavior: target_behavior
+    } do
+      dek = load_dek!(professional, patient)
+      {:ok, note} = ClinicalRecord.create_clinical_note(professional, patient.id, "Nota base")
+
+      insert_evidence!(
+        professional,
+        patient,
+        target_behavior,
+        dek,
+        ~U[2026-01-01 10:00:00.000000Z],
+        "clinical_note",
+        note.id,
+        "Se queda callado frente al padre"
+      )
+
+      insert_observation!(
+        professional,
+        patient,
+        target_behavior,
+        dek,
+        ~U[2026-01-01 11:00:00.000000Z],
+        "Baja la mirada al nombrar al padre"
+      )
+
+      accepted =
+        insert_proposal!(
+          professional,
+          patient,
+          target_behavior,
+          dek,
+          ~U[2026-01-01 12:00:00.000000Z],
+          "Se repite con figuras de autoridad"
+        )
+
+      {:ok, _} = ClinicalRecord.accept_ai_proposal(professional, patient.id, accepted.id)
+
+      pending =
+        insert_proposal!(
+          professional,
+          patient,
+          target_behavior,
+          dek,
+          ~U[2026-01-01 13:00:00.000000Z],
+          "Propuesta todavía sin decidir"
+        )
+
+      {:ok, view, _html} =
+        live(
+          conn,
+          ~p"/patients/#{patient.id}/target_behaviors/#{target_behavior.id}/review?paso=analisis"
+        )
+
+      assert has_element?(
+               view,
+               "#analysis-evidence-counts",
+               "1 cita · 1 observación · 1 propuesta de IA aceptada"
+             )
+
+      assert has_element?(view, "#analysis-evidence-items", "Se queda callado frente al padre")
+      assert has_element?(view, "#analysis-evidence-items", "registro profesional")
+
+      assert has_element?(
+               view,
+               "#analysis-observation-items",
+               "Baja la mirada al nombrar al padre"
+             )
+
+      assert has_element?(
+               view,
+               "#analysis-proposal-items #timeline-#{accepted.id}:not([hidden])",
+               "Se repite con figuras de autoridad"
+             )
+
+      assert has_element?(view, "#analysis-proposal-items #timeline-#{pending.id}[hidden]")
+      refute has_element?(view, "#analysis-evidence button")
+      refute has_element?(view, "#analysis-evidence form")
+
+      view |> element("#search-more-evidence") |> render_click()
+
+      assert_patch(
+        view,
+        ~p"/patients/#{patient.id}/target_behaviors/#{target_behavior.id}/review?paso=evidencias"
+      )
+
+      assert has_element?(view, "#suggested-evidence-panel")
+      assert has_element?(view, "#review-timeline", "Se queda callado frente al padre")
+    end
+
+    test "a search shows the question as a bubble, the fragment count and Agregada on cited fragments",
+         %{
+           conn: conn,
+           professional: professional,
+           patient: patient,
+           target_behavior: target_behavior
+         } do
+      query = "angustia supermercado"
+      {:ok, query_vector} = Alethea.AI.Embeddings.Fake.embed(query, [])
+
+      chunks =
+        for {content, hour} <- [
+              {"Angustia en el supermercado antes de pagar", 10},
+              {"Angustia en el supermercado al entrar", 11}
+            ] do
+          {:ok, note} = ClinicalRecord.create_clinical_note(professional, patient.id, content)
+
+          insert_rag_chunk!(
+            professional,
+            patient,
+            content,
+            query_vector,
+            "clinical_note",
+            DateTime.new!(~D[2026-03-01], Time.new!(hour, 0, 0, {0, 6})),
+            source_resource_id: note.id
+          )
+        end
+
+      [first, second] = chunks
+
+      {:ok, view, _html} =
+        live(
+          conn,
+          ~p"/patients/#{patient.id}/target_behaviors/#{target_behavior.id}/review?paso=evidencias"
+        )
+
+      view
+      |> form("#evidence-search-form", %{"search" => %{"query" => query}})
+      |> render_submit()
+
+      render_async(view)
+
+      assert has_element?(view, "#evidence-search-query.fa-bubble", query)
+      assert has_element?(view, "#evidence-search-count", "2 fragmentos encontrados")
+      assert has_element?(view, "#evidence-search-result-#{first.id}", "Nota clínica")
+      assert has_element?(view, "#evidence-search-result-#{first.id}", "registro profesional")
+
+      view |> element("#cite-search-result-#{first.id}") |> render_click()
+
+      assert has_element?(view, "#cited-confirmation-#{first.id}", "Agregada")
+      refute has_element?(view, "#cite-search-result-#{first.id}")
+      refute has_element?(view, "#cited-confirmation-#{second.id}")
+
+      assert has_element?(
+               view,
+               "#cite-search-result-#{second.id}",
+               "Agregar a la evidencia"
+             )
+
+      assert has_element?(view, "#analysis-step-evidencias", "Evidencias · 1")
+    end
+
+    test "Elegir de todas las fuentes opens the full citation flow in the search column", %{
+      conn: conn,
+      professional: professional,
+      patient: patient,
+      target_behavior: target_behavior
+    } do
+      {:ok, note} =
+        ClinicalRecord.create_clinical_note(professional, patient.id, "Se quedó callado otra vez")
+
+      {:ok, view, _html} =
+        live(
+          conn,
+          ~p"/patients/#{patient.id}/target_behaviors/#{target_behavior.id}/review?paso=evidencias"
+        )
+
+      view |> element("#cite-evidence-header", "Elegir de todas las fuentes") |> render_click()
+
+      assert has_element?(view, "#workbench-inputs-panel #evidence-citation-flow")
+      refute has_element?(view, "#suggested-evidence-panel")
+
+      view |> element("#evidence-source-#{note.id}") |> render_click()
+
+      view
+      |> form("#evidence-excerpt-form", citation: %{excerpt: "callado"})
+      |> render_submit()
+
+      assert has_element?(view, "#citation-confirm-excerpt", "callado")
+
+      view |> element("#confirm-evidence-citation") |> render_click()
+
+      assert Repo.aggregate(ConsultationEvidence, :count) == 1
+      refute has_element?(view, "#evidence-citation-flow")
+      assert has_element?(view, "#review-timeline", "callado")
     end
   end
 
@@ -7799,6 +8521,15 @@ defmodule AletheaWeb.TargetBehaviorLive.ReviewTest do
       Alethea.ClinicalRecord.Rag.Indexer.replace_chunks({resource_type, resource_id}, attrs)
 
     chunk
+  end
+
+  # The review page has two steps selected by `?paso=` (S13/S14); tests that
+  # act on one step and then check the other patch between them.
+  defp go_to_step(view, patient, target_behavior, step) do
+    render_patch(
+      view,
+      ~p"/patients/#{patient.id}/target_behaviors/#{target_behavior.id}/review?paso=#{step}"
+    )
   end
 
   defp create_target_behavior!(professional, patient) do

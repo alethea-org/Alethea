@@ -64,9 +64,16 @@ defmodule AletheaWeb.SessionRecordingLiveTest do
   test "the dashboard links to the patient's recorded sessions", %{conn: conn, patient: patient} do
     {:ok, view, _html} = live(conn, ~p"/dashboard/patients/#{patient.id}")
 
-    assert view
-           |> element("#patient-sessions-link")
-           |> render() =~ ~s(href="/patients/#{patient.id}/sessions")
+    assert has_element?(
+             view,
+             "#patient-tab-sesiones[href='/dashboard/patients/#{patient.id}/sesiones']"
+           )
+
+    view |> element("#patient-tab-sesiones") |> render_click()
+    assert_patch(view, ~p"/dashboard/patients/#{patient.id}/sesiones")
+
+    sessions_view = find_live_child(view, "embedded-sesiones-#{patient.id}")
+    assert has_element?(sessions_view, "#session-recordings-empty")
   end
 
   test "redirects a non-treating professional", %{patient: patient} do
@@ -205,11 +212,7 @@ defmodule AletheaWeb.SessionRecordingLiveTest do
     assert has_element?(view, "#recordings-#{recording.id}")
   end
 
-  test "a diarized recording asks who is who and then shows the transcript", %{
-    conn: conn,
-    professional: professional,
-    patient: patient
-  } do
+  defp diarize_stub do
     TranscriptionStub.set_result(%{
       text: "¿Cómo dormiste? Mal, me desperté varias veces.",
       language: "es",
@@ -219,12 +222,63 @@ defmodule AletheaWeb.SessionRecordingLiveTest do
         %{start: 62.0, end: 75.0, text: "Mal, me desperté varias veces.", speaker: 1}
       ]
     })
+  end
+
+  test "the history is a scrollable panel whose rows open the transcript page", %{
+    conn: conn,
+    professional: professional,
+    patient: patient
+  } do
+    TranscriptionStub.set_result(%{
+      text: "Una sola voz.",
+      language: "es",
+      duration: 3.0,
+      segments: [%{start: 0.0, end: 3.0, text: "Una sola voz.", speaker: nil}]
+    })
 
     recording = create_recording!(professional, patient)
     transcribe!(recording)
 
-    {:ok, view, _html} = live(conn, ~p"/patients/#{patient.id}/sessions")
-    assert has_element?(view, "#recordings-#{recording.id}", "Falta identificar hablantes")
+    {:ok, view, html} = live(conn, ~p"/patients/#{patient.id}/sessions")
+
+    assert has_element?(
+             view,
+             "#session-recordings-panel[role=group][tabindex='0'][aria-label='Historial de grabaciones']"
+           )
+
+    assert has_element?(view, "#session-recordings-panel #session-recordings-list")
+    assert has_element?(view, "#session-recordings-count", "1 sesión")
+
+    assert has_element?(
+             view,
+             "a#recordings-#{recording.id}[href='/patients/#{patient.id}/sessions/#{recording.id}']",
+             "Lista"
+           )
+
+    refute has_element?(view, "#show-transcript-#{recording.id}")
+    refute has_element?(view, "#transcript-#{recording.id}")
+    refute html =~ "Una sola voz."
+  end
+
+  test "a diarized recording asks who is who on its page and then shows the transcript", %{
+    conn: conn,
+    professional: professional,
+    patient: patient
+  } do
+    diarize_stub()
+    recording = create_recording!(professional, patient)
+    transcribe!(recording)
+
+    {:ok, index, _html} = live(conn, ~p"/patients/#{patient.id}/sessions")
+    assert has_element?(index, "#recordings-#{recording.id}", "Falta identificar hablantes")
+
+    assert has_element?(
+             index,
+             "a#recordings-#{recording.id}[href='/patients/#{patient.id}/sessions/#{recording.id}']"
+           )
+
+    {:ok, view, _html} = live(conn, ~p"/patients/#{patient.id}/sessions/#{recording.id}")
+    assert has_element?(view, "#recording-status", "Falta identificar hablantes")
 
     view |> element("#show-speakers-#{recording.id}") |> render_click()
 
@@ -237,10 +291,8 @@ defmodule AletheaWeb.SessionRecordingLiveTest do
     })
     |> render_submit()
 
-    assert has_element?(view, "#recordings-#{recording.id}", "Lista")
+    assert has_element?(view, "#recording-status", "Lista")
     assert Repo.get!(SessionRecording, recording.id).status == "ready"
-
-    view |> element("#show-transcript-#{recording.id}") |> render_click()
 
     transcript = view |> element("#transcript-#{recording.id}") |> render()
     assert transcript =~ "00:00"
@@ -248,6 +300,85 @@ defmodule AletheaWeb.SessionRecordingLiveTest do
     assert transcript =~ "¿Cómo dormiste?"
     assert transcript =~ "01:02"
     assert transcript =~ "Paciente"
+  end
+
+  describe "transcript page" do
+    setup %{professional: professional, patient: patient} do
+      diarize_stub()
+      recording = create_recording!(professional, patient)
+      transcribe!(recording)
+
+      {:ok, _ready} =
+        ClinicalRecord.assign_session_recording_speakers(
+          professional,
+          patient.id,
+          recording.id,
+          %{"0" => "therapist", "1" => "patient"}
+        )
+
+      %{recording: recording}
+    end
+
+    test "renders the transcript lines with time and speaker", %{
+      conn: conn,
+      patient: patient,
+      recording: recording
+    } do
+      {:ok, view, html} = live(conn, ~p"/patients/#{patient.id}/sessions/#{recording.id}")
+
+      assert html =~ "Transcripción de sesión"
+      assert has_element?(view, "h1#transcript-title")
+      assert has_element?(view, "#recording-status", "Lista")
+      assert has_element?(view, "#recording-meta", "1 min")
+      assert has_element?(view, "#audio-deleted-notice", "El audio ya se eliminó.")
+
+      assert has_element?(
+               view,
+               "#transcript-#{recording.id} .rec-line:first-child",
+               "¿Cómo dormiste?"
+             )
+
+      transcript = view |> element("#transcript-#{recording.id}") |> render()
+      assert transcript =~ "00:00"
+      assert transcript =~ "Profesional"
+      assert transcript =~ "01:02"
+      assert transcript =~ "Paciente"
+      assert transcript =~ "Mal, me desperté varias veces."
+    end
+
+    test "links back to the patient's recorded sessions tab", %{
+      conn: conn,
+      patient: patient,
+      recording: recording
+    } do
+      {:ok, view, _html} = live(conn, ~p"/patients/#{patient.id}/sessions/#{recording.id}")
+
+      assert has_element?(
+               view,
+               "#back-to-sessions-link[href='/dashboard/patients/#{patient.id}/sesiones']",
+               "#{patient.alias} · Sesiones grabadas"
+             )
+    end
+
+    test "redirects a non-treating professional", %{patient: patient, recording: recording} do
+      other_conn = log_in_professional(build_conn(), create_professional!())
+
+      assert {:error, {:live_redirect, %{to: "/patients"}}} =
+               live(other_conn, ~p"/patients/#{patient.id}/sessions/#{recording.id}")
+    end
+
+    test "refuses a recording that belongs to another patient", %{
+      conn: conn,
+      professional: professional,
+      recording: recording
+    } do
+      other_patient = create_patient!(professional)
+
+      assert {:error, {:live_redirect, %{to: to}}} =
+               live(conn, ~p"/patients/#{other_patient.id}/sessions/#{recording.id}")
+
+      assert to == "/dashboard/patients/#{other_patient.id}/sesiones"
+    end
   end
 
   test "an unattributed transcript shows the Sesión label", %{
@@ -265,8 +396,7 @@ defmodule AletheaWeb.SessionRecordingLiveTest do
     recording = create_recording!(professional, patient)
     transcribe!(recording)
 
-    {:ok, view, _html} = live(conn, ~p"/patients/#{patient.id}/sessions")
-    view |> element("#show-transcript-#{recording.id}") |> render_click()
+    {:ok, view, _html} = live(conn, ~p"/patients/#{patient.id}/sessions/#{recording.id}")
 
     assert view |> element("#transcript-#{recording.id}") |> render() =~ "Sesión"
   end

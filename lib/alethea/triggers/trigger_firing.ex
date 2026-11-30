@@ -11,6 +11,10 @@ defmodule Alethea.Triggers.TriggerFiring do
     # The (trigger_id, scheduled_at) uniqueness only applies to "active"
     # (scheduled) firings; reactive firings are unique per message instead.
     field :kind, :string, default: "active"
+    # Plaintext of the message this firing delivered, filled only by the
+    # history listing after decrypting it with the patient's key. Never
+    # persisted; nil for skipped firings, which sent nothing.
+    field :sent_text, :string, virtual: true, redact: true
 
     belongs_to :trigger, Alethea.Triggers.Trigger
     belongs_to :message, Alethea.Clinical.Message

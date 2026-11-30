@@ -60,7 +60,7 @@ defmodule AletheaWeb.ProfessionalDemoJourneyTest do
                bot_username: "journey_test_bot"
              })
 
-    {:ok, dashboard_view, _html} = live(conn, ~p"/dashboard/patients/#{patient.id}")
+    {:ok, dashboard_view, _html} = live(conn, ~p"/dashboard/patients/#{patient.id}/journaling")
     dashboard_view |> element("#tg-btn-#{patient.id}") |> render_click()
 
     assert has_element?(dashboard_view, "#telegram-invite-panel")

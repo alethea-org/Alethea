@@ -35,15 +35,15 @@ defmodule AletheaWeb.ClinicalNoteLiveTest do
     } do
       {:ok, view, _html} = live(conn, ~p"/dashboard/patients/#{patient.id}")
 
-      assert has_element?(view, "#patient-clinical-notes-link")
-      assert has_element?(view, "#patient-clinical-notes-action")
+      assert has_element?(
+               view,
+               "#patient-tab-notas[href='/dashboard/patients/#{patient.id}/notas']"
+             )
 
-      {:ok, notes_view, _html} =
-        view
-        |> element("#patient-clinical-notes-link")
-        |> render_click()
-        |> follow_redirect(conn, ~p"/patients/#{patient.id}/clinical-notes")
+      view |> element("#patient-tab-notas") |> render_click()
+      assert_patch(view, ~p"/dashboard/patients/#{patient.id}/notas")
 
+      notes_view = find_live_child(view, "embedded-notas-#{patient.id}")
       assert has_element?(notes_view, "#clinical-note-form")
     end
   end
@@ -56,9 +56,16 @@ defmodule AletheaWeb.ClinicalNoteLiveTest do
       {:ok, view, _html} = live(conn, ~p"/patients/#{patient.id}/clinical-notes")
 
       assert has_element?(view, "#clinical-notes-empty")
-      assert has_element?(view, "#immutability-notice")
+
+      assert has_element?(
+               view,
+               "#clinical-note-form #immutability-notice",
+               "Una vez guardada, no se puede editar ni eliminar."
+             )
+
       assert has_element?(view, "#clinical-note-form")
-      assert has_element?(view, "#save-clinical-note-button")
+      assert has_element?(view, "#save-clinical-note-button", "Guardar nota clínica")
+      assert has_element?(view, "#risk-change-fieldset label.rec-choice", "Activar riesgo")
     end
 
     test "validates that note content cannot be empty", %{conn: conn, patient: patient} do
@@ -247,7 +254,7 @@ defmodule AletheaWeb.ClinicalNoteLiveTest do
       view
       |> render()
       |> LazyHTML.from_fragment()
-      |> LazyHTML.query("#clinical-notes-list > .pt-card")
+      |> LazyHTML.query("#clinical-notes-list > .rec-note")
       |> Enum.count()
     end
 
@@ -317,7 +324,7 @@ defmodule AletheaWeb.ClinicalNoteLiveTest do
       assert view
              |> render()
              |> LazyHTML.from_fragment()
-             |> LazyHTML.query("#clinical-notes-list > .pt-card")
+             |> LazyHTML.query("#clinical-notes-list > .rec-note")
              |> Enum.at(0)
              |> LazyHTML.text() =~ "Nota recién creada"
 

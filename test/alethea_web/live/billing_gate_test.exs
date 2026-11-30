@@ -97,7 +97,9 @@ defmodule AletheaWeb.BillingGateTest do
       {:ok, view, html} = live(conn, "/billing")
       assert html =~ "Cancelada"
       assert has_element?(view, "#billing-plans")
-      assert has_element?(view, "#billing-logout")
+      # The way out is the app's own logout (sidebar), not a page link.
+      assert has_element?(view, ~s(a.app-sidebar__logout[href="/logout"]))
+      refute has_element?(view, "#billing-logout")
 
       assert redirected_to(delete(conn, "/logout")) =~ "/"
     end

@@ -22,11 +22,11 @@ defmodule AletheaWeb.DashboardLiveSessionsPaginationTest do
     } do
       insert_sessions(patient, 25)
 
-      {:ok, view, _html} = live(conn, ~p"/dashboard/patients/#{patient.id}")
+      {:ok, view, _html} = live(conn, ~p"/dashboard/patients/#{patient.id}/journaling")
 
       assert has_element?(view, "#session-summaries-panel.scroll-panel")
       assert session_item_count(view) == 20
-      assert has_element?(view, "#load-more-session-summaries", "Cargar más")
+      assert has_element?(view, "#load-more-session-summaries", "Ver sesiones anteriores")
       assert render(view) =~ "Sesión número 1."
       refute render(view) =~ "Sesión número 21."
 
@@ -40,7 +40,7 @@ defmodule AletheaWeb.DashboardLiveSessionsPaginationTest do
     test "firing load more twice does not duplicate sessions", %{conn: conn, patient: patient} do
       insert_sessions(patient, 25)
 
-      {:ok, view, _html} = live(conn, ~p"/dashboard/patients/#{patient.id}")
+      {:ok, view, _html} = live(conn, ~p"/dashboard/patients/#{patient.id}/journaling")
 
       render_hook(view, "load_more_session_summaries", %{})
       render_hook(view, "load_more_session_summaries", %{})
@@ -54,16 +54,16 @@ defmodule AletheaWeb.DashboardLiveSessionsPaginationTest do
     } do
       insert_sessions(patient, 20)
 
-      {:ok, view, _html} = live(conn, ~p"/dashboard/patients/#{patient.id}")
+      {:ok, view, _html} = live(conn, ~p"/dashboard/patients/#{patient.id}/journaling")
 
       assert session_item_count(view) == 20
       refute has_element?(view, "#load-more-session-summaries")
     end
 
     test "with no sessions the empty state is shown", %{conn: conn, patient: patient} do
-      {:ok, view, _html} = live(conn, ~p"/dashboard/patients/#{patient.id}")
+      {:ok, view, _html} = live(conn, ~p"/dashboard/patients/#{patient.id}/journaling")
 
-      assert render(view) =~ "Sin sesiones con seguimiento clínico aún."
+      assert render(view) =~ "Todavía no hay sesiones cerradas con resumen."
       refute has_element?(view, "#load-more-session-summaries")
       assert session_item_count(view) == 0
     end
@@ -75,6 +75,15 @@ defmodule AletheaWeb.DashboardLiveSessionsPaginationTest do
       patient: patient
     } do
       insert_sessions(patient, 3)
+
+      # Resumen shows the weekly summary once the patient has written
+      # (a patient who never wrote sees the onboarding, app-redesign S6).
+      Alethea.Repo.insert!(%Alethea.Clinical.Message{
+        patient_id: patient.id,
+        direction: "inbound",
+        encrypted_content: "ciphertext",
+        timestamp: DateTime.utc_now() |> DateTime.truncate(:second)
+      })
 
       {:ok, _weekly} =
         Alethea.Clinical.save_summary(%{
@@ -93,11 +102,14 @@ defmodule AletheaWeb.DashboardLiveSessionsPaginationTest do
       html = render(view)
 
       assert html =~ "Semana estable."
-      assert html =~ "Sesión número 1."
 
       after_load = audit_counts(patient)
       assert after_load.kek_load - before.kek_load == 1
       assert after_load.summary_decrypt - before.summary_decrypt == 1
+
+      # The session summaries render in the Journaling tab (patient-tabs L10).
+      assert render_patch(view, ~p"/dashboard/patients/#{patient.id}/journaling") =~
+               "Sesión número 1."
     end
   end
 
@@ -123,7 +135,7 @@ defmodule AletheaWeb.DashboardLiveSessionsPaginationTest do
     view
     |> render()
     |> LazyHTML.from_fragment()
-    |> LazyHTML.query("#session-summaries .pta-timeline__item")
+    |> LazyHTML.query("#session-summaries .session-summary")
     |> Enum.count()
   end
 

@@ -7,13 +7,18 @@ document.querySelectorAll("[role=alert][data-flash]").forEach((el) => {
 
 // Handle modal show/hide
 window.addEventListener("js:show-modal", (e) => {
-  const el = document.getElementById(e.detail.id);
+  const el = e.detail && e.detail.id ? document.getElementById(e.detail.id) : e.target;
   if (el && el.showModal) el.showModal();
 });
 
 window.addEventListener("js:hide-modal", (e) => {
-  const el = document.getElementById(e.detail.id);
+  const el = e.detail && e.detail.id ? document.getElementById(e.detail.id) : e.target;
   if (el && el.close) el.close();
+});
+
+// Journaling: clicking a session summary scrolls its first message into view.
+window.addEventListener("alethea:scroll-into-view", (e) => {
+  e.target.scrollIntoView({ behavior: "smooth", block: "center" });
 });
 
 // Consultation chat — keeps the thread pinned to the newest message while
@@ -33,6 +38,15 @@ const ConsultationScroll = {
   },
   destroyed() {
     this.el.removeEventListener("scroll", this.onScroll);
+  },
+};
+
+// Journaling chat — opens on the newest message: when the decrypted log
+// mounts, its scroll starts at the bottom. Later updates (loading older
+// messages, highlighting a session) leave the scroll where it is.
+const ChatPinnedToBottom = {
+  mounted() {
+    this.el.scrollTop = this.el.scrollHeight;
   },
 };
 
@@ -407,7 +421,13 @@ const PaddleCheckout = {
 let csrfToken = document.querySelector("meta[name='csrf-token']").getAttribute("content");
 let liveSocket = new LiveView.LiveSocket("/live", Phoenix.Socket, {
   params: { _csrf_token: csrfToken },
-  hooks: { ConsultationScroll, ConsultationComposer, PaddleCheckout, SessionRecorder },
+  hooks: {
+    ConsultationScroll,
+    ConsultationComposer,
+    ChatPinnedToBottom,
+    PaddleCheckout,
+    SessionRecorder,
+  },
 });
 
 // Page loading indicator — a thin progress bar along the top edge while

@@ -1,10 +1,11 @@
 <%!--
   Root layout — the HTML document shell for every authenticated page.
 
-  The document loads two stylesheets and nothing else: `app.css`
-  (shell structure) and `editorial.css` (the design system's tokens
-  and components). There is no CSS framework CDN behind the app —
-  every class the templates use is defined in those two files.
+  The document loads `app.css` (shell structure), `editorial.css` (the
+  design system's tokens and components) and one `redesign-*.css` per
+  area of the app (shell and home, clinical records, triggers,
+  functional analysis). There is no CSS framework CDN behind the app —
+  every class the templates use is defined in those files.
 --%>
 <!DOCTYPE html>
 <html lang="es">
@@ -23,6 +24,10 @@
       rel="stylesheet"
     /> <link phx-track-static rel="stylesheet" href={~p"/assets/css/app.css"} />
     <link phx-track-static rel="stylesheet" href={~p"/assets/css/editorial.css"} />
+    <link phx-track-static rel="stylesheet" href={~p"/assets/css/redesign-shell.css"} />
+    <link phx-track-static rel="stylesheet" href={~p"/assets/css/redesign-records.css"} />
+    <link phx-track-static rel="stylesheet" href={~p"/assets/css/redesign-triggers.css"} />
+    <link phx-track-static rel="stylesheet" href={~p"/assets/css/redesign-analysis.css"} />
     <script defer phx-track-static type="text/javascript" src={~p"/assets/js/phoenix.js"}>
     </script>
 

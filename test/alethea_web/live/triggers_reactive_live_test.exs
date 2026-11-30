@@ -1,8 +1,9 @@
 defmodule AletheaWeb.TriggersReactiveLiveTest do
   @moduledoc """
-  Reactive tab of the patient triggers page (#448): a professional writes a
-  condition and an instruction, reviews the drafted preview, and approves
-  it; reactive triggers are listed and managed apart from scheduled ones.
+  Reactive triggers on the patient triggers page (#448, redesign S10/S11): a
+  professional writes a condition and an instruction in the "Nuevo trigger"
+  modal, sees the drafted message and creates it; reactive triggers are
+  listed in their own column apart from scheduled ones.
   """
 
   use AletheaWeb.ConnCase, async: false
@@ -59,15 +60,10 @@ defmodule AletheaWeb.TriggersReactiveLiveTest do
     %{conn: conn, professional: professional, patient: patient}
   end
 
-  test "switches to the reactive tab and shows its empty state", %{conn: conn, patient: patient} do
+  test "shows the reactive column with its empty state", %{conn: conn, patient: patient} do
     {:ok, view, _html} = live(conn, ~p"/patients/#{patient.id}/triggers")
 
-    assert has_element?(view, "#tab-reactive")
-    view |> element("#tab-reactive") |> render_click()
-
-    assert has_element?(view, "#reactive-tab-panel")
-    assert has_element?(view, "#reactive-tab-panel:not([hidden])")
-    assert has_element?(view, "#active-tab-panel[hidden]")
+    assert has_element?(view, "#reactive-triggers-column")
     assert has_element?(view, "#reactive-triggers-empty")
   end
 
@@ -80,15 +76,16 @@ defmodule AletheaWeb.TriggersReactiveLiveTest do
     end)
 
     {:ok, view, _html} = live(conn, ~p"/patients/#{patient.id}/triggers")
-    view |> element("#new-reactive-trigger-button") |> render_click()
-    view |> element("#tab-reactive") |> render_click()
+    open_reactive_modal(view)
 
     fill_reactive_form(view, @condition, @instruction)
     view |> form("#reactive-trigger-form") |> render_submit()
 
-    assert has_element?(view, "#reactive-trigger-preview-draft", @draft)
+    assert has_element?(view, "#trigger-preview-draft", @draft)
+    assert has_element?(view, "#trigger-preview-kind", "Reactivo · por lo que escribe")
+    assert has_element?(view, "#trigger-preview-condition", @condition)
 
-    view |> element("#approve-reactive-trigger-button") |> render_click()
+    view |> element("#create-trigger-button", "Crear trigger") |> render_click()
 
     assert [%Trigger{kind: "reactive", status: "active"} = trigger] = Repo.all(Trigger)
     assert trigger.cooldown_hours == 24
@@ -104,9 +101,8 @@ defmodule AletheaWeb.TriggersReactiveLiveTest do
     assert has_element?(view, "#reactive-trigger-#{trigger.id}", @condition)
     assert has_element?(view, "#reactive-trigger-#{trigger.id}", @draft)
     refute has_element?(view, "#active-trigger-#{trigger.id}")
-    refute has_element?(view, "#reactive-trigger-preview-card")
-    refute has_element?(view, "#reactive-trigger-form")
-    assert has_element?(view, "#new-reactive-trigger-button")
+    refute has_element?(view, "#trigger-modal")
+    assert has_element?(view, "#new-trigger-button")
   end
 
   test "approval requires a preview", %{conn: conn, patient: patient} do
@@ -122,7 +118,7 @@ defmodule AletheaWeb.TriggersReactiveLiveTest do
     expect(TriggerPreviewChainMock, :run, 0, fn _ -> flunk("must not draft") end)
 
     {:ok, view, _html} = live(conn, ~p"/patients/#{patient.id}/triggers")
-    view |> element("#new-reactive-trigger-button") |> render_click()
+    open_reactive_modal(view)
 
     fill_reactive_form(view, "", @instruction)
     html = view |> form("#reactive-trigger-form") |> render_submit()
@@ -140,21 +136,21 @@ defmodule AletheaWeb.TriggersReactiveLiveTest do
     expect(TriggerPreviewChainMock, :run, fn _ -> {:ok, %{draft: @draft}} end)
 
     {:ok, view, _html} = live(conn, ~p"/patients/#{patient.id}/triggers")
-    view |> element("#new-reactive-trigger-button") |> render_click()
+    open_reactive_modal(view)
 
     fill_reactive_form(view, @condition, @instruction)
     view |> form("#reactive-trigger-form") |> render_submit()
-    assert has_element?(view, "#reactive-trigger-preview-card")
+    assert has_element?(view, "#trigger-preview-draft")
 
+    view |> element("#trigger-preview-back") |> render_click()
     fill_reactive_form(view, "Otra condición", @instruction)
-    refute has_element?(view, "#reactive-trigger-preview-card")
 
     html = render_click(view, "approve_reactive_trigger", %{})
     assert html =~ "Debes generar una vista previa antes de aprobar."
     assert Repo.aggregate(Trigger, :count) == 0
   end
 
-  test "lists reactive triggers only under the reactive tab and deactivates them", %{
+  test "lists reactive triggers only in the reactive column and deactivates them", %{
     conn: conn,
     professional: professional,
     patient: patient
@@ -202,7 +198,6 @@ defmodule AletheaWeb.TriggersReactiveLiveTest do
       Triggers.record_reactive_firing(trigger.id, message.id, DateTime.utc_now())
 
     {:ok, view, _html} = live(conn, ~p"/patients/#{patient.id}/triggers")
-    view |> element("#tab-history") |> render_click()
 
     assert has_element?(view, "#firing-#{firing.id}", "Reactivo")
     refute has_element?(view, "#firing-message-link-#{firing.id}")
@@ -244,7 +239,7 @@ defmodule AletheaWeb.TriggersReactiveLiveTest do
       expect(TriggerPreviewChainMock, :run, fn _ -> {:ok, %{draft: @draft}} end)
 
       {:ok, view, _html} = live(conn, ~p"/patients/#{patient.id}/triggers")
-      view |> element("#new-reactive-trigger-button") |> render_click()
+      open_reactive_modal(view)
       assert has_element?(view, "#reactive-trigger-cooldown-input[value='24']")
       assert has_element?(view, "#reactive-trigger-fire-once-input")
 
@@ -259,43 +254,58 @@ defmodule AletheaWeb.TriggersReactiveLiveTest do
       })
       |> render_submit()
 
-      view |> element("#approve-reactive-trigger-button") |> render_click()
+      assert has_element?(view, "#trigger-preview-when", "Solo una vez · Enfriamiento: 6 h")
+      view |> element("#create-trigger-button") |> render_click()
 
       assert [%Trigger{cooldown_hours: 6, fire_once: true} = trigger] = Repo.all(Trigger)
       assert has_element?(view, "#reactive-trigger-fire-once-badge-#{trigger.id}")
       assert has_element?(view, "#reactive-trigger-#{trigger.id}", "6 h")
     end
 
-    test "edits condition, cooldown and fire-once keeping the approval", %{
+    test "edits condition, cooldown, fire-once and instruction through the message step", %{
       conn: conn,
       professional: professional,
       patient: patient
     } do
       trigger = create_reactive!(professional, patient)
+
+      expect(TriggerPreviewChainMock, :run, fn %{instruction: "Preguntar por el trabajo"} ->
+        {:ok, %{draft: "¿Cómo te fue hoy en el trabajo?"}}
+      end)
+
       {:ok, view, _html} = live(conn, ~p"/patients/#{patient.id}/triggers")
 
       refute has_element?(view, "#reactive-trigger-fire-once-badge-#{trigger.id}")
       view |> element("#edit-reactive-trigger-button-#{trigger.id}") |> render_click()
-      assert has_element?(view, "#reactive-trigger-edit-form-#{trigger.id}")
+      assert has_element?(view, "#trigger-modal-title", "Editar trigger")
+      assert has_element?(view, "#reactive-trigger-condition-input", @condition)
 
       view
-      |> form("#reactive-trigger-edit-form-#{trigger.id}", %{
-        "edit_reactive" => %{
+      |> form("#reactive-trigger-form", %{
+        "reactive_trigger" => %{
           "condition" => "Habla de su trabajo",
+          "instruction" => "Preguntar por el trabajo",
           "cooldown_hours" => "3",
           "fire_once" => "true"
         }
       })
       |> render_submit()
 
-      refute has_element?(view, "#reactive-trigger-edit-form-#{trigger.id}")
+      # Nothing changes until the shown message is saved
+      {:ok, pending} = Triggers.get_trigger(professional, patient.id, trigger.id)
+      assert pending.decrypted_condition == @condition
+
+      view |> element("#create-trigger-button", "Guardar cambios") |> render_click()
+
+      refute has_element?(view, "#trigger-modal")
       assert has_element?(view, "#reactive-trigger-fire-once-badge-#{trigger.id}")
 
       {:ok, updated} = Triggers.get_trigger(professional, patient.id, trigger.id)
       assert updated.decrypted_condition == "Habla de su trabajo"
       assert updated.cooldown_hours == 3
       assert updated.fire_once
-      assert updated.decrypted_approved_text == @draft
+      assert updated.decrypted_instruction == "Preguntar por el trabajo"
+      assert updated.decrypted_approved_text == "¿Cómo te fue hoy en el trabajo?"
       assert updated.status == "active"
     end
 
@@ -305,25 +315,28 @@ defmodule AletheaWeb.TriggersReactiveLiveTest do
       patient: patient
     } do
       trigger = create_reactive!(professional, patient)
+      expect(TriggerPreviewChainMock, :run, fn _ -> {:ok, %{draft: @draft}} end)
+
       {:ok, view, _html} = live(conn, ~p"/patients/#{patient.id}/triggers")
       view |> element("#edit-reactive-trigger-button-#{trigger.id}") |> render_click()
 
       html =
         view
-        |> form("#reactive-trigger-edit-form-#{trigger.id}", %{
-          "edit_reactive" => %{"condition" => "  ", "cooldown_hours" => "5"}
+        |> form("#reactive-trigger-form", %{
+          "reactive_trigger" => %{"condition" => "  ", "cooldown_hours" => "5"}
         })
         |> render_submit()
 
       assert html =~ "La condición no puede estar vacía."
-      assert has_element?(view, "#reactive-trigger-edit-form-#{trigger.id}")
+      assert has_element?(view, "#reactive-trigger-form")
 
-      html =
-        view
-        |> form("#reactive-trigger-edit-form-#{trigger.id}", %{
-          "edit_reactive" => %{"condition" => "Nueva", "cooldown_hours" => "0"}
-        })
-        |> render_submit()
+      view
+      |> form("#reactive-trigger-form", %{
+        "reactive_trigger" => %{"condition" => "Nueva", "cooldown_hours" => "0"}
+      })
+      |> render_submit()
+
+      html = view |> element("#create-trigger-button") |> render_click()
 
       assert html =~ "El enfriamiento debe ser de al menos 1 hora."
 
@@ -342,11 +355,11 @@ defmodule AletheaWeb.TriggersReactiveLiveTest do
       expect(TriggerPreviewChainMock, :run, fn _ -> {:ok, %{draft: @draft}} end)
 
       {:ok, view, _html} = live(conn, ~p"/patients/#{patient.id}/triggers")
-      view |> element("#new-reactive-trigger-button") |> render_click()
+      open_reactive_modal(view)
       fill_reactive_form(view, "Otra condición", @instruction)
       view |> form("#reactive-trigger-form") |> render_submit()
 
-      html = view |> element("#approve-reactive-trigger-button") |> render_click()
+      html = view |> element("#create-trigger-button") |> render_click()
 
       assert html =~ @limit_flash
       assert Repo.aggregate(Trigger, :count) == 1
@@ -391,10 +404,10 @@ defmodule AletheaWeb.TriggersReactiveLiveTest do
     } do
       trigger = create_reactive!(professional, patient)
       {:ok, view, _html} = live(conn, ~p"/patients/#{patient.id}/triggers")
-      view |> element("#new-reactive-trigger-button") |> render_click()
+      open_reactive_modal(view)
 
-      render_hook(view, "save_reactive_edit", %{
-        "edit_reactive" => %{"condition" => "Otra condición", "cooldown_hours" => "2"}
+      render_hook(view, "save_trigger_edit", %{
+        "reactive_trigger" => %{"condition" => "Otra condición", "cooldown_hours" => "2"}
       })
 
       assert has_element?(view, "#reactive-trigger-#{trigger.id}")
@@ -406,6 +419,11 @@ defmodule AletheaWeb.TriggersReactiveLiveTest do
     defp inactive!(trigger) do
       trigger |> Ecto.Changeset.change(status: "inactive") |> Repo.update!()
     end
+  end
+
+  defp open_reactive_modal(view) do
+    view |> element("#new-trigger-button") |> render_click()
+    view |> element("#trigger-kind-reactive") |> render_click()
   end
 
   defp fill_reactive_form(view, condition, instruction) do

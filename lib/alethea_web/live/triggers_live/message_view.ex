@@ -32,14 +32,14 @@ defmodule AletheaWeb.TriggersLive.MessageView do
               {:ok,
                socket
                |> put_flash(:error, "Mensaje no encontrado o no autorizado.")
-               |> push_navigate(to: ~p"/patients/#{patient.id}/triggers")}
+               |> push_navigate(to: ~p"/dashboard/patients/#{patient.id}/triggers")}
           end
 
         :error ->
           {:ok,
            socket
            |> put_flash(:error, "Mensaje no encontrado o no autorizado.")
-           |> push_navigate(to: ~p"/patients/#{patient.id}/triggers")}
+           |> push_navigate(to: ~p"/dashboard/patients/#{patient.id}/triggers")}
       end
     else
       _ ->
@@ -67,7 +67,7 @@ defmodule AletheaWeb.TriggersLive.MessageView do
       <div style="margin-bottom: 20px;">
         <.link
           id="back-to-triggers-link"
-          navigate={~p"/patients/#{@patient.id}/triggers"}
+          navigate={~p"/dashboard/patients/#{@patient.id}/triggers"}
           class="button-secondary button-secondary--sm"
           style="margin-bottom: 8px; display: inline-flex; align-items: center; gap: 4px;"
         >

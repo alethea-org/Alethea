@@ -163,7 +163,9 @@ defmodule AletheaWeb.Router do
       ] do
       live("/dashboard", DashboardLive, :index)
       live("/dashboard/patients/:id", DashboardLive, :show)
+      live("/dashboard/patients/:id/:tab", DashboardLive, :show)
       live("/patients", PatientLive.Index, :index)
+      live("/settings", AccountSettingsLive, :index)
       live("/patients/new", PatientLive.Index, :new)
 
       live(
@@ -181,6 +183,7 @@ defmodule AletheaWeb.Router do
       live("/patients/:patient_id/consultation", ConsultationLive, :index)
       live("/patients/:patient_id/clinical-notes", ClinicalNoteLive.Index, :index)
       live("/patients/:patient_id/sessions", SessionRecordingLive.Index, :index)
+      live("/patients/:patient_id/sessions/:id", SessionRecordingLive.Show, :show)
       live("/patients/:patient_id/triggers", TriggersLive.Index, :index)
       live("/patients/:patient_id/triggers/messages/:message_id", TriggersLive.MessageView, :show)
 

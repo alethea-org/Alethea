@@ -32,7 +32,7 @@ defmodule AletheaWeb.AuthTest do
         |> Plug.Test.init_test_session(%{professional_id: professional.id})
         |> get("/dashboard")
 
-      assert html_response(conn, 200) =~ "Dashboard"
+      assert html_response(conn, 200) =~ "Tu semana"
       assert html_response(conn, 200) =~ professional.full_name
     end
   end
@@ -99,7 +99,7 @@ defmodule AletheaWeb.AuthTest do
         |> Plug.Test.put_req_cookie(@remember_cookie, old_token)
         |> get("/dashboard")
 
-      assert html_response(conn, 200) =~ "Dashboard"
+      assert html_response(conn, 200) =~ "Tu semana"
       assert get_session(conn, :professional_id) == professional.id
 
       rotated_token = conn.resp_cookies[@remember_cookie].value
@@ -118,7 +118,7 @@ defmodule AletheaWeb.AuthTest do
         |> Plug.Test.put_req_cookie(@remember_cookie, rotated_token)
         |> get("/dashboard")
 
-      assert html_response(rotated_conn, 200) =~ "Dashboard"
+      assert html_response(rotated_conn, 200) =~ "Tu semana"
     end
 
     test "login con credenciales inválidas", %{conn: conn, professional: professional} do
