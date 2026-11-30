@@ -143,6 +143,27 @@ the same checkpoint scores selection 0.885 / P 0.86 / R 0.88 (read after the
 run, not used to choose anything). In every row Laya stays well below Jev on
 selection and recall.
 
+## Round 3 (T6): Jev as teacher (distillation)
+
+`training/distill_trigger.py` sent the 1,136 synthetic training messages to Jev
+(`jev-latest`), each with its labeled conditions plus 2 random unlabeled ones:
+6,455 pairs, Jev probability per pair, recorded in
+`services/laya_sidecar/data/trigger_train_jev.json`. Only training text was sent;
+the eval set and the hard validation set were not. Jev agrees with the hand label
+on 88.7 % of the labeled pairs; most disagreements are hand negatives Jev scores
+≥ 0.5 (325), because its prompt also counts a mention of the condition.
+
+Config F = C's prompt, trained with `train_trigger.py --teacher --teacher-weight 0.5`
+(target = half Jev, half hand label; Jev alone for unlabeled pairs), 3 epochs, 33 min.
+
+| config | hard-val selection | thr | P / R | near miss | val-only | ECE |
+|---|---|---|---|---|---|---|
+| C (round 2) | **0.835** | 0.90 | 0.84 / 0.72 | 0.94 | 0.75 | 0.11 |
+| F (distilled) | 0.802 | 0.50 | 0.79 / 0.76 | 0.81 | 0.67 | 0.12 |
+
+F is below C on the hard validation set, so it was not run on the eval set
+(eval runs used: 1 of 3).
+
 ## Decision for #524 (draft, not posted)
 
 Fine-tuned Laya does **not** reach Jev after two rounds: best eval selection
@@ -151,9 +172,8 @@ Per the issue ("Si Laya no alcanza a Jev, se cierra la issue con los números y
 se mantiene Jev"), Jev stays the default. The Laya adapter and sidecar stay
 opt-in (`TRIGGER_MATCHER_PROVIDER=laya`) with the round-1 checkpoint and its
 0.55 threshold: round 2 trades recall and unseen-topic transfer for precision,
-so it is not shipped. The most promising next lever is labeling synthetic
-messages with Jev's probabilities (distillation), which needs the user's
-TypeSafe key and consent; it was not done.
+so it is not shipped. Distilling Jev's probabilities into Laya (round 3) did
+not help either: hard-val selection 0.802 against round 2's 0.835.
 
 ## Reproduce
 

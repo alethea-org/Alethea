@@ -29,6 +29,7 @@ Branch: `feat/524-laya-trigger-matcher` (base `origin/main` 5705e1b). Delivery: 
 | T3 | S3, S4, S7 | delegated | done (Jev unmeasured) | 6cb43f1 |
 | T4 | S5, S6, S7, S8 | delegated | done | fadf39f, 3c55556 |
 | T5 | S3, S4 | delegated | done (Laya below Jev; round 2 not shipped) | a2ab349, 522cd02 |
+| T6 | S3, S4 | inline | done (distillation below C; not shipped) | see L19 |
 
 Route evidence: Writer trigger (a) — runs in parallel with `feat/527-laya-speaker-roles`, disjoint worktree.
 Posting the result/decision on issue #524 is a publish action: draft it in `docs/`, parent asks the user before posting.
@@ -50,3 +51,7 @@ Posting the result/decision on issue #524 is a publish action: draft it in `docs
 - L13 (T5): config D (C + encoder LR 5e-5, 22 min): hard-val selection 0.835 at 0.90 (tie, no gain), P 0.74 / R 0.79, ECE 0.159, val-only 0.67 — LR change rejected (1st non-improving config). Config E = C + 5 epochs running.
 - L14 (2026-11-29, user): "dale" (answer to: stop E and measure the best of C/D against Jev). Config E (C + 5 epochs) stopped during epoch 1 (machine overheating), not restarted. C vs D tie on hard-val selection 0.835; tie-break = hard-val F1 (same order as `choose_threshold_on_hard_val`: selection, then F1): C 0.773 > D 0.762 → C. Eval-set run 1 of 3 on C at its hard-val threshold 0.90.
 - L15 (T5): eval run 1 of 3 (only one used) on C at 0.90: selection 0.861, P 0.860, R 0.801, ECE 0.060, held-out selection 0.68, near miss 0.93, p50 27 ms MPS. Jev 0.971 / 0.942 / 0.993 at 0.55 — Laya does not reach Jev. Jev stays default; round-1 checkpoint and 0.55 stay for the opt-in Laya provider (round 2 loses recall and held-out transfer), so runtime.exs and fixtures unchanged. Results in docs/laya/524-results.md. Next lever (not done, needs the key): Jev-teacher distillation.
+- L16 (2026-11-29, user): "lo intentamos" (answer to: try Jev-teacher distillation, sending the synthetic training text to TypeSafe, or close #524).
+- L17 (T6): `laya-train` accepts soft targets through `gold.probabilities` (`laya/train.py:target_from_gold`), not through `expected`. Added `training/distill_trigger.py` (the 1,136 training messages, each with its labeled conditions plus 2 random unlabeled ones, scored by Jev) and `train_trigger.py --teacher/--teacher-weight` (target = weight·Jev + (1−weight)·hand label; Jev alone for unlabeled pairs). Tests `tests/test_distill.py`. Selection on hard val as in T5; eval runs left: 2 of 3.
+- L18 (T6): prod key (Fly `alethea-prod`) got HTTP 402 Payment Required from TypeSafe; labeled with a second key the user supplied. 6,455 pairs (4,183 labeled + 2,272 unlabeled), 0 timeouts. Jev agrees with the hand label on 88.7 %; 325 hand negatives Jev scores ≥ 0.5 (its prompt also counts "menciona"), 149 hand positives it scores < 0.5. Config F = prompt B + teacher weight 0.5 running.
+- L19 (T6): config F (prompt B + teacher weight 0.5, 33 min): hard-val selection 0.802 at 0.50, P 0.79 / R 0.76, near-miss 0.81, val-only 0.67, ECE 0.123 — below C (0.835). Pre-declared rule: not run on the eval set (1 of 3 used). #524 closes with Jev as default; decision draft in docs/laya/524-results.md, not posted.
