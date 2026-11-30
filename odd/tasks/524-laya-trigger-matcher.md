@@ -29,7 +29,8 @@ Branch: `feat/524-laya-trigger-matcher` (base `origin/main` 5705e1b). Delivery: 
 | T3 | S3, S4, S7 | delegated | done (Jev unmeasured) | 6cb43f1 |
 | T4 | S5, S6, S7, S8 | delegated | done | fadf39f, 3c55556 |
 | T5 | S3, S4 | delegated | done (Laya below Jev; round 2 not shipped) | a2ab349, 522cd02 |
-| T6 | S3, S4 | inline | done (distillation below C; not shipped) | see L19 |
+| T6 | S3, S4 | inline | done (distillation below C; not shipped) | d0cc763 |
+| T7 | S3, S4 | inline | done (reranker ties Jev at validation thresholds; adoption pending user) | see L22 |
 
 Route evidence: Writer trigger (a) — runs in parallel with `feat/527-laya-speaker-roles`, disjoint worktree.
 Posting the result/decision on issue #524 is a publish action: draft it in `docs/`, parent asks the user before posting.
@@ -55,3 +56,6 @@ Posting the result/decision on issue #524 is a publish action: draft it in `docs
 - L17 (T6): `laya-train` accepts soft targets through `gold.probabilities` (`laya/train.py:target_from_gold`), not through `expected`. Added `training/distill_trigger.py` (the 1,136 training messages, each with its labeled conditions plus 2 random unlabeled ones, scored by Jev) and `train_trigger.py --teacher/--teacher-weight` (target = weight·Jev + (1−weight)·hand label; Jev alone for unlabeled pairs). Tests `tests/test_distill.py`. Selection on hard val as in T5; eval runs left: 2 of 3.
 - L18 (T6): prod key (Fly `alethea-prod`) got HTTP 402 Payment Required from TypeSafe; labeled with a second key the user supplied. 6,455 pairs (4,183 labeled + 2,272 unlabeled), 0 timeouts. Jev agrees with the hand label on 88.7 %; 325 hand negatives Jev scores ≥ 0.5 (its prompt also counts "menciona"), 149 hand positives it scores < 0.5. Config F = prompt B + teacher weight 0.5 running.
 - L19 (T6): config F (prompt B + teacher weight 0.5, 33 min): hard-val selection 0.802 at 0.50, P 0.79 / R 0.76, near-miss 0.81, val-only 0.67, ECE 0.123 — below C (0.835). Pre-declared rule: not run on the eval set (1 of 3 used). #524 closes with Jev as default; decision draft in docs/laya/524-results.md, not posted.
+- L20 (2026-11-30, user): "probemos reranker" (answer to: fine-tune a multilingual reranker such as `bge-reranker-v2-m3` as the matcher instead of Laya; it replaces Jev with a model other than the Laya the issue names).
+- L21 (T7): `training/train_reranker.py` (HF sequence classifier, 1 logit, BCE on trigger_train.csv, embeddings frozen, 2 epochs, lr 2e-5, batch 16) and `eval_trigger.py --backend reranker`. Same selection rule as T5: hard-val selection vs C 0.835; eval set only if it beats C (runs left 2 of 3). Zero-shot baseline then fine-tune running.
+- L22 (T7): zero-shot reranker hard-val 0.529; fine-tuned (13.5 min) hard-val selection 0.884 at 0.15 > C 0.835 → eval run 2 of 3: selection 0.943, P 0.906, R 0.925, ECE 0.081, held-out 0.85, near miss 0.95, p50 30 ms MPS. Jev 0.943 at its val threshold 0.15, 0.971 at 0.55. Not wired into the sidecar; decision pending user.

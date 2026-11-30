@@ -164,6 +164,37 @@ Config F = C's prompt, trained with `train_trigger.py --teacher --teacher-weight
 F is below C on the hard validation set, so it was not run on the eval set
 (eval runs used: 1 of 3).
 
+## Round 4 (T7): multilingual cross-encoder reranker instead of Laya
+
+`training/train_reranker.py` fine-tunes `BAAI/bge-reranker-v2-m3` (XLM-R large,
+568M parameters, Apache 2.0) as a one-logit classifier on the round-2
+`trigger_train.csv`: binary cross-entropy, 2 epochs, lr 2e-5, batch 16, word
+embeddings frozen (312M trainable), 524 steps, 13.5 min on M3 MPS. Input is
+(condition, message); the probability is the sigmoid of the logit
+(`eval_trigger.py --backend reranker`). Same selection rule as round 2.
+
+| | hard-val selection | thr | P / R | near miss | val-only | ECE |
+|---|---|---|---|---|---|---|
+| reranker zero-shot | 0.529 | 0.05 | 0.58 / 0.10 | 0.91 | 0.58 | 0.38 |
+| Laya C (round 2) | 0.835 | 0.90 | 0.84 / 0.72 | 0.94 | 0.75 | 0.11 |
+| **reranker fine-tuned** | **0.884** | 0.15 | 0.81 / 0.92 | 0.81 | 0.75 | 0.12 |
+
+It beats C, so it got eval run 2 of 3, at its hard-val threshold 0.15:
+
+| | selection | P | R | ECE | held-out selection | near miss | p50 latency |
+|---|---|---|---|---|---|---|---|
+| **reranker fine-tuned at 0.15** | **0.943** | **0.906** | 0.925 | 0.081 | 0.85 | **0.95** | 30 ms (MPS) |
+| Laya round 2 (C) at 0.90 | 0.861 | 0.860 | 0.801 | 0.060 | 0.68 | 0.93 | 27 ms (MPS) |
+| Jev at 0.15 (its validation pick) | 0.943 | 0.829 | 0.993 | 0.044 | 0.88 | 0.84 | 268 ms (API) |
+| Jev at 0.55 | 0.971 | 0.942 | 0.993 | 0.044 | — | — | 268 ms (API) |
+
+The reranker ties Jev's selection at the threshold each chose on its own
+validation data, with fewer false triggers (P 0.91 vs 0.83, near misses 0.95
+vs 0.84) but more missed ones (R 0.92 vs 0.99) and slightly worse transfer to
+unseen topics (0.85 vs 0.88) and calibration. Jev's best threshold on the eval
+set (0.55, read after the fact) is still ahead at 0.971. The checkpoint (~2.2 GB)
+is not committed; it is not wired into the sidecar (which serves Laya).
+
 ## Decision for #524 (draft, not posted)
 
 Fine-tuned Laya does **not** reach Jev after two rounds: best eval selection
@@ -173,7 +204,10 @@ se mantiene Jev"), Jev stays the default. The Laya adapter and sidecar stay
 opt-in (`TRIGGER_MATCHER_PROVIDER=laya`) with the round-1 checkpoint and its
 0.55 threshold: round 2 trades recall and unseen-topic transfer for precision,
 so it is not shipped. Distilling Jev's probabilities into Laya (round 3) did
-not help either: hard-val selection 0.802 against round 2's 0.835.
+not help either: hard-val selection 0.802 against round 2's 0.835. A fine-tuned
+multilingual reranker (round 4) closes most of the gap (0.943 vs Jev 0.943 at
+their own validation thresholds, 0.971 at Jev's best); adopting it instead of
+Laya is a product decision, pending.
 
 ## Reproduce
 

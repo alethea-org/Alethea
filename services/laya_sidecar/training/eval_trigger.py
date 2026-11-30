@@ -16,6 +16,7 @@ least `--target-precision`, falling back to the best validation F1.
 Backends:
     --backend laya --checkpoint <dir or hub id>    local Laya checkpoint
     --backend jev                                   TypeSafe API, needs TYPESAFE_API_KEY
+    --backend reranker --checkpoint <dir or hub id> cross-encoder from train_reranker.py
 
 Usage:
     python -m services.laya_sidecar.training.eval_trigger --backend laya \
@@ -53,6 +54,27 @@ class LayaBackend:
         questions = {"c%d" % i: trigger_question(c, self.template) for i, c in enumerate(conditions)}
         answers = self.agent.predict(trigger_state(message), questions)["answers"]
         return [float(answers["c%d" % i]["noul"]) for i in range(len(conditions))]
+
+
+class RerankerBackend:
+    """Cross-encoder from `train_reranker.py` (or a zero-shot Hub reranker): sigmoid of its logit."""
+
+    def __init__(self, checkpoint, device, max_len=160):
+        import torch
+        from transformers import AutoModelForSequenceClassification, AutoTokenizer
+
+        self.torch = torch
+        self.device = device or "cpu"
+        self.tokenizer = AutoTokenizer.from_pretrained(checkpoint)
+        self.model = AutoModelForSequenceClassification.from_pretrained(checkpoint).to(self.device).eval()
+        self.max_len = max_len
+
+    def score(self, message, conditions):
+        encoded = self.tokenizer(list(conditions), [message] * len(conditions), padding=True, truncation=True,
+                                 max_length=self.max_len, return_tensors="pt").to(self.device)
+        with self.torch.no_grad():
+            logits = self.model(**encoded).logits.squeeze(-1)
+        return [float(p) for p in self.torch.sigmoid(logits).cpu()]
 
 
 class JevBackend:
@@ -227,7 +249,7 @@ def summarize(scored, latencies, threshold, reason):
 
 def main(argv=None):
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
-    parser.add_argument("--backend", choices=["laya", "jev"], required=True)
+    parser.add_argument("--backend", choices=["laya", "jev", "reranker"], required=True)
     parser.add_argument("--checkpoint", help="Laya checkpoint directory or Hub alias.")
     parser.add_argument("--device", default="auto")
     parser.add_argument("--eval", default=str(DATA_DIR / "trigger_eval_extended.json"))
@@ -248,6 +270,8 @@ def main(argv=None):
             print("TYPESAFE_API_KEY is not set: Jev cannot be measured.", file=sys.stderr)
             return 2
         backend = JevBackend(args.jev_base_url, args.jev_model)
+    elif args.backend == "reranker":
+        backend = RerankerBackend(args.checkpoint, None if args.device == "auto" else args.device)
     else:
         device = None if args.device == "auto" else args.device
         backend = LayaBackend(args.checkpoint, device, args.prompt)
