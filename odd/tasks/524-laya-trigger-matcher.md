@@ -30,7 +30,8 @@ Branch: `feat/524-laya-trigger-matcher` (base `origin/main` 5705e1b). Delivery: 
 | T4 | S5, S6, S7, S8 | delegated | done | fadf39f, 3c55556 |
 | T5 | S3, S4 | delegated | done (Laya below Jev; round 2 not shipped) | a2ab349, 522cd02 |
 | T6 | S3, S4 | inline | done (distillation below C; not shipped) | d0cc763 |
-| T7 | S3, S4 | inline | done (reranker ties Jev at validation thresholds; adoption pending user) | see L22 |
+| T7 | S3, S4 | inline | done (reranker ties Jev at validation thresholds) | 423aa92 |
+| T8 | S5, S7 | inline | done (sidecar serves the reranker; app threshold per backend) | see L24 |
 
 Route evidence: Writer trigger (a) — runs in parallel with `feat/527-laya-speaker-roles`, disjoint worktree.
 Posting the result/decision on issue #524 is a publish action: draft it in `docs/`, parent asks the user before posting.
@@ -59,3 +60,5 @@ Posting the result/decision on issue #524 is a publish action: draft it in `docs
 - L20 (2026-11-30, user): "probemos reranker" (answer to: fine-tune a multilingual reranker such as `bge-reranker-v2-m3` as the matcher instead of Laya; it replaces Jev with a model other than the Laya the issue names).
 - L21 (T7): `training/train_reranker.py` (HF sequence classifier, 1 logit, BCE on trigger_train.csv, embeddings frozen, 2 epochs, lr 2e-5, batch 16) and `eval_trigger.py --backend reranker`. Same selection rule as T5: hard-val selection vs C 0.835; eval set only if it beats C (runs left 2 of 3). Zero-shot baseline then fine-tune running.
 - L22 (T7): zero-shot reranker hard-val 0.529; fine-tuned (13.5 min) hard-val selection 0.884 at 0.15 > C 0.835 → eval run 2 of 3: selection 0.943, P 0.906, R 0.925, ECE 0.081, held-out 0.85, near miss 0.95, p50 30 ms MPS. Jev 0.943 at its val threshold 0.15, 0.971 at 0.55. Not wired into the sidecar; decision pending user.
+- L23 (2026-11-30, user): "sí. Intentemos que reemplace a JEV mientras no tengamos plata." (answer to: wire the reranker into the sidecar as a local alternative to Jev).
+- L24 (T8): sidecar `LAYA_TRIGGER_MATCH_BACKEND=laya|reranker` (`reranker.py` shared with eval, `tasks.trigger_condition`); app reads the same variable for its threshold (0.55 / 0.15), unknown value fails boot. RED observed: sidecar tests import error, runtime config 2/10 failing; then GREEN (31 Python, 38 Elixir matcher tests). Recorded reranker scores `trigger_eval_reranker_scores.json` replayed with floors 0.94/0.90/0.92. Live: local CPU sidecar + `mix test --only laya_sidecar` with the reranker passed; p50 117 ms (4 candidates, M3 CPU). Production switch (env + hosting the 2.2 GB checkpoint) not done: deploy is the user's decision.

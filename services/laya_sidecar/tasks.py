@@ -28,6 +28,15 @@ def trigger_question(condition, template=None):
     return {"type": "noul", "instructions": (template or TRIGGER_INSTRUCTIONS).format(condition=condition)}
 
 
+def trigger_condition(question):
+    """The condition inside a `trigger_question` built with the default template (reranker input)."""
+    prefix, suffix = TRIGGER_INSTRUCTIONS.split("{condition}")
+    text = question["instructions"]
+    if not (text.startswith(prefix) and text.endswith(suffix)):
+        raise ValueError("question was not built with TRIGGER_INSTRUCTIONS")
+    return text[len(prefix):len(text) - len(suffix)]
+
+
 def trigger_state(message):
     """The Laya state for one patient burst.
 
@@ -91,5 +100,6 @@ TASKS = {
         "build": build_trigger_match,
         "parse": parse_trigger_match,
         "checkpoint_env": "LAYA_TRIGGER_MATCH_CHECKPOINT",
+        "backend_env": "LAYA_TRIGGER_MATCH_BACKEND",
     },
 }

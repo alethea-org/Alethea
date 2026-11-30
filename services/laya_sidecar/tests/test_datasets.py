@@ -63,3 +63,11 @@ class DatasetTest(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class TriggerConditionTest(unittest.TestCase):
+    def test_recovers_the_condition_from_the_served_question(self):
+        from services.laya_sidecar.tasks import trigger_condition, trigger_question
+
+        for condition in ("Discusión con la madre", "¿Algo raro? sí: {x}"):
+            self.assertEqual(trigger_condition(trigger_question(condition)), condition)

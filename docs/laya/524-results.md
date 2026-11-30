@@ -193,7 +193,11 @@ validation data, with fewer false triggers (P 0.91 vs 0.83, near misses 0.95
 vs 0.84) but more missed ones (R 0.92 vs 0.99) and slightly worse transfer to
 unseen topics (0.85 vs 0.88) and calibration. Jev's best threshold on the eval
 set (0.55, read after the fact) is still ahead at 0.971. The checkpoint (~2.2 GB)
-is not committed; it is not wired into the sidecar (which serves Laya).
+is not committed. The sidecar serves it with `LAYA_TRIGGER_MATCH_BACKEND=reranker`
+(the app reads the same variable and uses threshold 0.15); through the sidecar
+on an M3 CPU, the live Elixir regression (`mix test --only laya_sidecar`)
+passes with the reranker floors and a 4-candidate request takes p50 117 ms /
+p95 126 ms.
 
 ## Decision for #524 (draft, not posted)
 
@@ -206,8 +210,9 @@ opt-in (`TRIGGER_MATCHER_PROVIDER=laya`) with the round-1 checkpoint and its
 so it is not shipped. Distilling Jev's probabilities into Laya (round 3) did
 not help either: hard-val selection 0.802 against round 2's 0.835. A fine-tuned
 multilingual reranker (round 4) closes most of the gap (0.943 vs Jev 0.943 at
-their own validation thresholds, 0.971 at Jev's best); adopting it instead of
-Laya is a product decision, pending.
+their own validation thresholds, 0.971 at Jev's best). Decision (user,
+2026-11-30): the reranker replaces Jev in production while the TypeSafe account
+has no funds (it answers 402 Payment Required); Jev stays the code default.
 
 ## Reproduce
 

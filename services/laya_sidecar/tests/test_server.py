@@ -4,8 +4,10 @@ import unittest
 import urllib.error
 import urllib.request
 
-from services.laya_sidecar.server import create_server, resolve_auth_token, resolve_task_checkpoints
-from services.laya_sidecar.tasks import TRIGGER_INSTRUCTIONS, MAX_CANDIDATES
+from services.laya_sidecar.server import (
+    create_server, reranker_predictor, resolve_auth_token, resolve_task_backends, resolve_task_checkpoints,
+)
+from services.laya_sidecar.tasks import MAX_CANDIDATES, TASKS, TRIGGER_INSTRUCTIONS
 
 
 class FakePredictor:
@@ -203,6 +205,29 @@ class AuthAndConfigTest(unittest.TestCase):
         for environ in ({}, {"SIDECAR_AUTH_TOKEN": "   "}, {"SIDECAR_AUTH_DISABLED": "1"}):
             with self.assertRaises(SystemExit, msg=environ):
                 resolve_auth_token(environ)
+
+    def test_backend_per_task_defaults_to_laya_and_accepts_reranker(self):
+        self.assertEqual(resolve_task_backends({}), {"trigger_match": "laya"})
+        self.assertEqual(resolve_task_backends({"LAYA_TRIGGER_MATCH_BACKEND": " reranker "}),
+                         {"trigger_match": "reranker"})
+
+    def test_unknown_backend_fails_boot(self):
+        with self.assertRaises(SystemExit):
+            resolve_task_backends({"LAYA_TRIGGER_MATCH_BACKEND": "bert"})
+
+    def test_reranker_predictor_scores_each_condition_against_the_message(self):
+        seen = []
+
+        def scorer(message, conditions):
+            seen.append((message, conditions))
+            return [0.8, 0.05]
+
+        predict = reranker_predictor(scorer)
+        state, questions, ids = TASKS["trigger_match"]["build"](BODY)
+        answers = predict(state, questions)
+        self.assertEqual(seen, [(BODY["message"], ["Discusión con la madre", "Problemas para dormir"])])
+        self.assertEqual(TASKS["trigger_match"]["parse"](answers, ids),
+                         {"probabilities": {"trig-1": 0.8, "trig-2": 0.05}})
 
     def test_checkpoint_per_task_from_environment(self):
         self.assertEqual(resolve_task_checkpoints({"LAYA_TRIGGER_MATCH_CHECKPOINT": "/m/t"}), {"trigger_match": "/m/t"})

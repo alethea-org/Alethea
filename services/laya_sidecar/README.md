@@ -29,6 +29,15 @@ parser and a `LAYA_<TASK>_CHECKPOINT` variable; route, auth and gate are shared.
 |---|---|---|---|
 | `trigger_match` | `LAYA_TRIGGER_MATCH_CHECKPOINT` | `{"message": str, "context": [], "candidates": [{"id": str, "condition": str}]}` (1-32 candidates) | `{"probabilities": {id: p}}` |
 
+Each task also picks its model family with `LAYA_<TASK>_BACKEND`:
+`laya` (default, a `laya-train` checkpoint) or `reranker` (a Hugging Face
+cross-encoder from `training/train_reranker.py`, scored by `reranker.py`; it
+reads the condition back from the served question). For `trigger_match` the
+reranker measured selection 0.943 against Laya's 0.857
+(`docs/laya/524-results.md`, round 4). The app must set the same
+`LAYA_TRIGGER_MATCH_BACKEND` value, because it picks the threshold from it
+(0.55 for `laya`, 0.15 for `reranker`).
+
 `context` is reserved for recent conversation context (#493). The current
 checkpoint was not trained with it, so a non-empty `context` is rejected with
 `422 context_not_supported` instead of being answered uncalibrated.
@@ -55,6 +64,11 @@ is the trained prompt.
   split and reports precision/recall per threshold, latency and calibration on
   the evaluation set, for Laya or Jev (`TYPESAFE_API_KEY`).
 
+- `training/train_reranker.py`: fine-tunes `BAAI/bge-reranker-v2-m3` on the
+  same CSV (`eval_trigger.py --backend reranker` scores it).
+- `training/distill_trigger.py`: labels the training messages with Jev
+  (round 3, did not help; kept for reproducibility).
+
 Results: `docs/laya/524-results.md`.
 
 ### Reproducing the checkpoint
@@ -77,12 +91,24 @@ python3 services/laya_sidecar/training/build_trigger_dataset.py
 downloads the base `convaiinnovations/laya` multilingual checkpoint to the
 Hugging Face cache.
 
+Reranker checkpoint (~2.2 GB, ~14 min on M3 MPS), in a venv with
+`requirements.txt`:
+
+```sh
+/path/outside/repo/venv/bin/python -m services.laya_sidecar.training.train_reranker \
+  --work-dir /path/outside/repo/reranker --device mps
+```
+
 ## Running
 
 ```sh
 LAYA_TRIGGER_MATCH_CHECKPOINT=/path/outside/repo/run/checkpoint SIDECAR_AUTH_DISABLED=true \
   /path/outside/repo/venv/bin/python -m services.laya_sidecar.server --port 8090
 ```
+
+Reranker: add `LAYA_TRIGGER_MATCH_BACKEND=reranker` and point the checkpoint
+variable at `/path/outside/repo/reranker/checkpoint`. On an M3 CPU a request
+with 4 candidates takes p50 117 ms.
 
 Docker: `docker-compose.yml` defines `laya-sidecar` (profile `laya`) with the
 checkpoint mounted read-only at `/models/trigger_match`. The image installs

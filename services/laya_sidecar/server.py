@@ -13,7 +13,7 @@ import sys
 import threading
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
-from services.laya_sidecar.tasks import TASKS, TaskInputError
+from services.laya_sidecar.tasks import TASKS, TaskInputError, trigger_condition
 
 MAX_BODY_BYTES = 256 * 1024
 # A trigger match runs inside the patient's reply path with a ~5 s client timeout,
@@ -31,6 +31,26 @@ def create_laya_predictor(checkpoint, device=None):
         return agent.predict(state, questions)["answers"]
 
     return predict
+
+
+def reranker_predictor(scorer):
+    """Adapts a `(message, conditions) -> [p]` scorer to the Laya `predict(state, questions)` shape."""
+
+    def predict(state, questions):
+        ids = list(questions)
+        probabilities = scorer(state, [trigger_condition(questions[qid]) for qid in ids])
+        return {qid: {"noul": p} for qid, p in zip(ids, probabilities)}
+
+    return predict
+
+
+def create_reranker_predictor(checkpoint, device=None):
+    from services.laya_sidecar.reranker import RerankerScorer
+
+    return reranker_predictor(RerankerScorer(checkpoint, device))
+
+
+PREDICTOR_BACKENDS = {"laya": create_laya_predictor, "reranker": create_reranker_predictor}
 
 
 class TaskRuntime:
@@ -201,6 +221,17 @@ def resolve_task_checkpoints(environ):
     return checkpoints
 
 
+def resolve_task_backends(environ):
+    """Model family per task: `laya` (default) or `reranker` (only `trigger_match` has one)."""
+    backends = {}
+    for task, spec in TASKS.items():
+        value = environ.get(spec["backend_env"], "").strip() or "laya"
+        if value not in PREDICTOR_BACKENDS:
+            raise SystemExit("%s must be one of: %s" % (spec["backend_env"], ", ".join(PREDICTOR_BACKENDS)))
+        backends[task] = value
+    return backends
+
+
 def resolve_auth_token(environ):
     # Fail closed, like the emotion sidecar: no token means no inference unless local use opts out.
     token = environ.get("SIDECAR_AUTH_TOKEN", "").strip()
@@ -230,9 +261,12 @@ def main():
     parser.add_argument("--port", type=int, default=8090)
     args = parser.parse_args()
     device = os.environ.get("LAYA_DEVICE") or None
+    checkpoints = resolve_task_checkpoints(os.environ)
+    backends = resolve_task_backends(os.environ)
+    backend_by_checkpoint = {checkpoint: backends[task] for task, checkpoint in checkpoints.items()}
     server = create_server(
-        args.host, args.port, resolve_task_checkpoints(os.environ),
-        lambda checkpoint: create_laya_predictor(checkpoint, device),
+        args.host, args.port, checkpoints,
+        lambda checkpoint: PREDICTOR_BACKENDS[backend_by_checkpoint[checkpoint]](checkpoint, device),
         auth_token=resolve_auth_token(os.environ), load_in_background=True,
         on_load_failure=exit_after_load_failure,
     )

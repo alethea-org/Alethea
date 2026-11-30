@@ -634,10 +634,24 @@ if config_env() == :prod do
             )
           )
 
-      # Global threshold calibrated for the fine-tuned checkpoint on its
-      # validation split (docs/laya/524-results.md). TRIGGER_MATCH_THRESHOLD
-      # below still overrides it.
-      config :alethea, :trigger_match_threshold, 0.55
+      # Global threshold calibrated for the model the sidecar serves, on its
+      # validation set (docs/laya/524-results.md). LAYA_TRIGGER_MATCH_BACKEND
+      # must hold the same value as the sidecar's: `laya` (default, fine-tuned
+      # Laya) or `reranker` (fine-tuned bge-reranker-v2-m3).
+      # TRIGGER_MATCH_THRESHOLD below still overrides it.
+      threshold =
+        case System.get_env("LAYA_TRIGGER_MATCH_BACKEND") do
+          value when value in [nil, "", "laya"] ->
+            0.55
+
+          "reranker" ->
+            0.15
+
+          _other ->
+            raise "environment variable LAYA_TRIGGER_MATCH_BACKEND must be exactly laya or reranker."
+        end
+
+      config :alethea, :trigger_match_threshold, threshold
 
     {"true", :jev} ->
       api_key =

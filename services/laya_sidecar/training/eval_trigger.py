@@ -57,24 +57,12 @@ class LayaBackend:
 
 
 class RerankerBackend:
-    """Cross-encoder from `train_reranker.py` (or a zero-shot Hub reranker): sigmoid of its logit."""
+    """Cross-encoder from `train_reranker.py` (or a zero-shot Hub reranker), scored as served."""
 
-    def __init__(self, checkpoint, device, max_len=160):
-        import torch
-        from transformers import AutoModelForSequenceClassification, AutoTokenizer
+    def __init__(self, checkpoint, device):
+        from services.laya_sidecar.reranker import RerankerScorer
 
-        self.torch = torch
-        self.device = device or "cpu"
-        self.tokenizer = AutoTokenizer.from_pretrained(checkpoint)
-        self.model = AutoModelForSequenceClassification.from_pretrained(checkpoint).to(self.device).eval()
-        self.max_len = max_len
-
-    def score(self, message, conditions):
-        encoded = self.tokenizer(list(conditions), [message] * len(conditions), padding=True, truncation=True,
-                                 max_length=self.max_len, return_tensors="pt").to(self.device)
-        with self.torch.no_grad():
-            logits = self.model(**encoded).logits.squeeze(-1)
-        return [float(p) for p in self.torch.sigmoid(logits).cpu()]
+        self.score = RerankerScorer(checkpoint, device)
 
 
 class JevBackend:

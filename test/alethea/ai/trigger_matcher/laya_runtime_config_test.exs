@@ -16,7 +16,7 @@ defmodule Alethea.AI.TriggerMatcher.LayaRuntimeConfigTest do
     EMOTION_SIDECAR_AUTH_TOKEN EMBEDDINGS_AUTH_TOKEN
     TRIGGER_MATCHER_ENABLED TRIGGER_MATCHER_PROVIDER
     TYPESAFE_API_KEY TYPESAFE_BASE_URL TYPESAFE_MODEL JEV_API_KEY JEV_BASE_URL JEV_MODEL
-    LAYA_SIDECAR_URL LAYA_SIDECAR_AUTH_TOKEN
+    LAYA_SIDECAR_URL LAYA_SIDECAR_AUTH_TOKEN LAYA_TRIGGER_MATCH_BACKEND
     TRIGGER_MATCH_THRESHOLD TRIGGER_MATCH_TIMEOUT_MS
   )
 
@@ -52,6 +52,23 @@ defmodule Alethea.AI.TriggerMatcher.LayaRuntimeConfigTest do
 
       assert alethea(config, :trigger_match_threshold) == 0.55
       refute Keyword.has_key?(Keyword.fetch!(config, :alethea), :jev_trigger_matcher)
+    end
+
+    test "the reranker backend gets its own calibrated threshold" do
+      config = prod_config(Map.put(@laya, "LAYA_TRIGGER_MATCH_BACKEND", "reranker"))
+      assert alethea(config, :trigger_matcher) == TriggerMatcher.Laya
+      assert alethea(config, :trigger_match_threshold) == 0.15
+
+      assert prod_config(Map.put(@laya, "LAYA_TRIGGER_MATCH_BACKEND", "laya"))
+             |> alethea(:trigger_match_threshold) == 0.55
+    end
+
+    test "an unknown sidecar backend fails boot" do
+      assert_raise RuntimeError,
+                   ~r/LAYA_TRIGGER_MATCH_BACKEND must be exactly laya or reranker/,
+                   fn ->
+                     prod_config(Map.put(@laya, "LAYA_TRIGGER_MATCH_BACKEND", "bert"))
+                   end
     end
 
     test "an explicit TRIGGER_MATCH_THRESHOLD still wins" do
