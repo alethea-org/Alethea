@@ -598,14 +598,62 @@ if config_env() == :prod do
   # Transcription (WHISPER_ENABLED / TRANSCRIPTION_PROVIDER) is wired by the
   # shared :dev/:prod block above `if config_env() == :prod`.
 
-  # Reactive-trigger matching (#448, #449). When enabled, backed by
-  # `Alethea.AI.TriggerMatcher.Jev` using TypeSafe System One. When disabled,
-  # replies carry no reactive trigger.
-  case System.get_env("TRIGGER_MATCHER_ENABLED") do
-    value when value in [nil, "false"] ->
+  # Reactive-trigger matching (#448, #449, #524). When enabled,
+  # TRIGGER_MATCHER_PROVIDER picks the adapter: `jev` (default,
+  # `Alethea.AI.TriggerMatcher.Jev`, TypeSafe System One) or `laya`
+  # (`Alethea.AI.TriggerMatcher.Laya`, the own sidecar in services/laya_sidecar;
+  # no patient text leaves Alethea's infrastructure). When disabled, replies
+  # carry no reactive trigger.
+  trigger_matcher_provider =
+    case System.get_env("TRIGGER_MATCHER_PROVIDER") do
+      value when value in [nil, "", "jev"] -> :jev
+      "laya" -> :laya
+      _other -> raise "environment variable TRIGGER_MATCHER_PROVIDER must be exactly jev or laya."
+    end
+
+  case {System.get_env("TRIGGER_MATCHER_ENABLED"), trigger_matcher_provider} do
+    {value, _provider} when value in [nil, "false"] ->
       config :alethea, :trigger_matcher, Alethea.AI.TriggerMatcher.Disabled
 
-    "true" ->
+    {"true", :laya} ->
+      config :alethea, :trigger_matcher, Alethea.AI.TriggerMatcher.Laya
+
+      # The deployed sidecar refuses requests without its SIDECAR_AUTH_TOKEN;
+      # both sides must hold the same value.
+      config :alethea, :laya_trigger_matcher,
+        base_url:
+          required_env.(
+            "LAYA_SIDECAR_URL",
+            "It is required while TRIGGER_MATCHER_PROVIDER=laya."
+          ),
+        auth_token:
+          String.trim(
+            required_env.(
+              "LAYA_SIDECAR_AUTH_TOKEN",
+              "It is required while TRIGGER_MATCHER_PROVIDER=laya."
+            )
+          )
+
+      # Global threshold calibrated for the model the sidecar serves, on its
+      # validation set (docs/laya/524-results.md). LAYA_TRIGGER_MATCH_BACKEND
+      # must hold the same value as the sidecar's: `laya` (default, fine-tuned
+      # Laya) or `reranker` (fine-tuned bge-reranker-v2-m3).
+      # TRIGGER_MATCH_THRESHOLD below still overrides it.
+      threshold =
+        case System.get_env("LAYA_TRIGGER_MATCH_BACKEND") do
+          value when value in [nil, "", "laya"] ->
+            0.55
+
+          "reranker" ->
+            0.15
+
+          _other ->
+            raise "environment variable LAYA_TRIGGER_MATCH_BACKEND must be exactly laya or reranker."
+        end
+
+      config :alethea, :trigger_match_threshold, threshold
+
+    {"true", :jev} ->
       api_key =
         optional_secret.("TYPESAFE_API_KEY") ||
           optional_secret.("JEV_API_KEY") ||
