@@ -13,18 +13,31 @@ defmodule Alethea.Waitlist do
   @doc """
   Adds someone to the waitlist.
 
-  Signing up again with an email already on the list succeeds without
-  changing the stored entry, so the form never reveals who is on it.
+  Returns `:ok` for a new entry and `:already_joined` when the email is
+  already on the list. The stored entry is left unchanged, and callers show
+  the same confirmation for both, so the form never reveals who is on it.
   """
   def join(attrs) do
     changeset = change_entry(attrs)
 
     if changeset.valid? do
-      changeset
-      |> Repo.insert(on_conflict: :nothing, conflict_target: :email)
-      |> case do
-        {:ok, _entry} -> :ok
-        {:error, changeset} -> {:error, changeset}
+      # `insert_all` reports how many rows it wrote, which tells a new entry
+      # apart from a skipped duplicate (the id is generated client-side, so
+      # `insert/2` returns a full struct either way).
+      entry = Ecto.Changeset.apply_changes(changeset)
+      now = DateTime.utc_now(:second)
+
+      row = %{
+        id: Ecto.UUID.generate(),
+        name: entry.name,
+        email: entry.email,
+        inserted_at: now,
+        updated_at: now
+      }
+
+      case Repo.insert_all(Entry, [row], on_conflict: :nothing, conflict_target: :email) do
+        {1, _} -> :ok
+        {0, _} -> :already_joined
       end
     else
       {:error, %{changeset | action: :insert}}
