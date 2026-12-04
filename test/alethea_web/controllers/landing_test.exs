@@ -59,9 +59,15 @@ defmodule AletheaWeb.LandingTest do
       assert redirected_to(conn) == "/#lista-de-espera"
       assert [%Entry{name: "Laura Méndez", email: "laura@example.com"}] = Repo.all(Entry)
 
-      html = conn |> recycle() |> get(~p"/") |> html_response(200)
+      shown = conn |> recycle() |> get(~p"/")
+      html = html_response(shown, 200)
       assert html =~ "Te avisamos por email"
       refute html =~ ~s(id="waitlist-form")
+      assert html =~ "event: 'lista_espera_enviada'"
+
+      # The event fires once: a reload after the confirmation does not repeat it.
+      reloaded = shown |> recycle() |> get(~p"/") |> html_response(200)
+      refute reloaded =~ "lista_espera_enviada"
     end
 
     test "the same email twice keeps one entry and still confirms", %{conn: conn} do
@@ -90,6 +96,7 @@ defmodule AletheaWeb.LandingTest do
       assert html =~ "Contanos tu nombre"
       assert html =~ "Revisá el email"
       assert html =~ ~s(value="no-es-un-email")
+      refute html =~ "lista_espera_enviada"
       assert Repo.all(Entry) == []
     end
 
@@ -105,6 +112,11 @@ defmodule AletheaWeb.LandingTest do
 
       assert redirected_to(conn) == "/#lista-de-espera"
       assert Repo.all(Entry) == []
+
+      # Bots get the same confirmation but are not counted in analytics.
+      html = conn |> recycle() |> get(~p"/") |> html_response(200)
+      assert html =~ "Te avisamos por email"
+      refute html =~ "lista_espera_enviada"
     end
   end
 end
