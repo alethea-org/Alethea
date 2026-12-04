@@ -5,9 +5,9 @@ defmodule AletheaWeb.WaitlistController do
   `website` is a honeypot: people never see it, bots fill it. A filled
   honeypot gets the same success response and nothing is stored.
 
-  A real sign-up also sets the `:waitlist_tracked` flash, which makes the
+  A new sign-up also sets the `:waitlist_tracked` flash, which makes the
   landing push the `lista_espera_enviada` analytics event once. Failed
-  validation and honeypot hits never push it.
+  validation, honeypot hits and emails already on the list never push it.
   """
   use AletheaWeb, :controller
 
@@ -23,6 +23,9 @@ defmodule AletheaWeb.WaitlistController do
     case Waitlist.join(Map.take(params, ["name", "email"])) do
       :ok ->
         joined(conn, true)
+
+      :already_joined ->
+        joined(conn, false)
 
       {:error, changeset} ->
         conn

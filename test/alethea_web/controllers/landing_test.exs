@@ -75,7 +75,9 @@ defmodule AletheaWeb.LandingTest do
         "waitlist" => %{"name" => "Laura", "email" => "laura@example.com", "website" => ""}
       }
 
-      post(conn, ~p"/waitlist", params)
+      first = post(conn, ~p"/waitlist", params)
+      first_html = first |> recycle() |> get(~p"/") |> html_response(200)
+      assert first_html =~ "lista_espera_enviada"
 
       again =
         post(build_conn(), ~p"/waitlist", %{
@@ -84,6 +86,11 @@ defmodule AletheaWeb.LandingTest do
 
       assert redirected_to(again) == "/#lista-de-espera"
       assert [%Entry{name: "Laura"}] = Repo.all(Entry)
+
+      # Same confirmation, but an email already on the list is not a new sign-up.
+      again_html = again |> recycle() |> get(~p"/") |> html_response(200)
+      assert again_html =~ "Te avisamos por email"
+      refute again_html =~ "lista_espera_enviada"
     end
 
     test "invalid input re-renders the form with errors and stores nothing", %{conn: conn} do
