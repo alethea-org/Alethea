@@ -629,6 +629,11 @@
           >
             {msg}
           </p>
+          <%!-- Analytics key event: only after a new sign-up (see WaitlistController). --%>
+          <script :if={Phoenix.Flash.get(@flash, :waitlist_tracked)}>
+            window.dataLayer = window.dataLayer || [];
+            window.dataLayer.push({ event: 'lista_espera_enviada' });
+          </script>
 
           <.form
             :if={!Phoenix.Flash.get(@flash, :waitlist)}
